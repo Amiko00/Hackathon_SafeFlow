@@ -45,8 +45,8 @@ class ScraperTests(unittest.TestCase):
     def test_empty_database_is_seeded_with_default_stores(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = ProductRepository(str(Path(tmp) / "empty.db"))
-            self.assertEqual({w.domain for w in repo.get_active_websites()}, {"veli.store", "zoommer.ge", "alta.ge"})
-            self.assertEqual(len(repo.get_websites_for_url()), 3)
+            self.assertEqual({w.domain for w in repo.get_active_websites()}, {"zoommer.ge", "alta.ge"})
+            self.assertEqual(len(repo.get_websites_for_url()), 2)
             repo.close()
 
     def test_deleted_website_rows_are_repaired_on_next_open(self):
@@ -57,8 +57,26 @@ class ScraperTests(unittest.TestCase):
                 repo.conn.execute("DELETE FROM websites")
             repo.close()
             repaired = ProductRepository(str(path))
-            self.assertEqual({w.domain for w in repaired.get_active_websites()}, {"veli.store", "zoommer.ge", "alta.ge"})
+            self.assertEqual({w.domain for w in repaired.get_active_websites()}, {"zoommer.ge", "alta.ge"})
             repaired.close()
+
+    def test_veli_is_removed_from_existing_database_and_not_reseeded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "old.db"
+            repo = ProductRepository(str(path))
+            with repo.conn:
+                repo.conn.execute("INSERT INTO websites(name,domain,base_url,search_url,adapter,active,created_at) "
+                                  "VALUES('Veli','veli.store','https://veli.store','https://veli.store/','veli',1,'x')")
+                repo.conn.execute("DELETE FROM schema_migrations WHERE version=7")
+            repo.close()
+            migrated = ProductRepository(str(path))
+            domains = {w["domain"] for w in migrated.list_websites()}
+            self.assertNotIn("veli.store", domains)
+            self.assertEqual(migrated.get_websites_for_url("alta.ge")[0].search_url, "https://alta.ge/en/search/{query}")
+            migrated.close()
+            reopened = ProductRepository(str(path))
+            self.assertNotIn("veli.store", {w["domain"] for w in reopened.list_websites()})
+            reopened.close()
 
     def test_database_default_path_is_project_relative(self):
         from database import DEFAULT_DB_PATH
@@ -73,7 +91,9 @@ class ScraperTests(unittest.TestCase):
     def test_retailer_specific_search_routes(self):
         self.assertEqual(ZoommerAdapter().build_search_url("iPhone 17 Pro"),
                          "https://zoommer.ge/search/iPhone%2017%20Pro")
-        self.assertEqual(AltaAdapter().search_mode, "browser_form")
+        self.assertEqual(AltaAdapter().search_mode, "browser_url")
+        self.assertEqual(AltaAdapter().build_search_url("iPhone 17 Pro"),
+                         "https://alta.ge/en/search/iPhone%2017%20Pro")
         self.assertEqual(VeliAdapter().search_mode, "browser_form")
 
     def test_retailer_product_url_patterns(self):
@@ -156,11 +176,11 @@ class ScraperTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = ProductRepository(str(Path(tmp) / "test.db"))
             repo.add_website("Zoommer", "zoommer.ge", search_url="https://zoommer.ge/search/{query}", adapter="zoommer")
-            repo.add_website("Alta", "alta.ge", search_url="https://alta.ge/en", adapter="alta")
+            repo.add_website("Alta", "alta.ge", search_url="https://alta.ge/en/search/{query}", adapter="alta")
             requested_id = repo.add_search_product("Nintendo Switch 2", "Nintendo Switch 2", active=True)
             self.assertEqual([p.search_query for p in repo.get_active_search_products()], ["Nintendo Switch 2"])
             self.assertEqual(len(repo.get_websites_for_url("https://zoommer.ge/search")), 1)
-            self.assertEqual({w.domain for w in repo.get_websites_for_url()}, {"zoommer.ge", "alta.ge", "veli.store"})
+            self.assertEqual({w.domain for w in repo.get_websites_for_url()}, {"zoommer.ge", "alta.ge"})
             offer = ProductOffer("https://zoommer.ge/product/switch-2", "zoommer.ge", "Nintendo Switch 2", "Nintendo Switch 2", 999, "GEL", True)
             saved = repo.upsert_offer(offer, requested_id)
             matches = repo.get_products_for_search(requested_id)

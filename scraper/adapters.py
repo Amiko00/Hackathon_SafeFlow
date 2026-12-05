@@ -40,7 +40,7 @@ class BaseStoreAdapter:
     def build_search_url(self, query: str) -> str:
         return self.search_url_template.format(query=quote(query.strip(), safe=""))
 
-    def extract_search_result_urls(self, html: str, base_url: str, limit: int = 10) -> list[str]:
+    def extract_search_result_urls(self, html: str, base_url: str, limit: int = 30) -> list[str]:
         soup = BeautifulSoup(html or "", "html.parser")
         candidates = extract_itemlist_urls(html or "", base_url)
         pattern = re.compile(self.product_url_regex, re.IGNORECASE)
@@ -183,16 +183,16 @@ class ZoommerAdapter(BaseStoreAdapter):
 
 class AltaAdapter(BaseStoreAdapter):
     """Alta product pages use /<locale>/<category>/<slug>-pNNNNN."""
-    search_mode = "browser_form"
-    search_selectors = (
-        "input[placeholder*='What are you looking for' i]",
-        "input[placeholder*='რას ეძებ']", "input[type='search']", "input[name='search']",
-    )
+    # Alta is a client-side (Next.js) app: /en/search/<query> is a real, shareable
+    # URL, but the result cards are only rendered by JavaScript after the page
+    # loads. The browser therefore opens that URL for the user's exact query and
+    # waits until product links actually exist before reading the page.
+    search_mode = "browser_url"
     product_url_regex = r"-p\d+$"
     product_link_selectors = ("a[href*='-p']",)
 
     def __init__(self, website_name="Alta", config=None):
-        super().__init__("alta.ge", website_name, "https://alta.ge/en", config=config)
+        super().__init__("alta.ge", website_name, "https://alta.ge/en/search/{query}", config=config)
 
     def _price_from_page(self, soup: BeautifulSoup, title: str | None) -> float | None:
         # Alta's page shows current price first and previous price second.

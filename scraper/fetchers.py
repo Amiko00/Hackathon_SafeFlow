@@ -152,13 +152,54 @@ class HybridScraper:
             if context:
                 await context.close()
 
+    async def _browser_url_search(self, adapter: BaseStoreAdapter, query: str) -> tuple[str | None, str]:
+        """Open the store's search URL for the user's query in a real browser and
+        wait for the JavaScript-rendered product links before reading the page."""
+        search_url = adapter.build_search_url(query)
+        context = None
+        try:
+            context, page = await self._new_page()
+            await page.goto(search_url, wait_until="domcontentloaded", timeout=45000)
+            # Give an automatic "Just a moment..." check time to finish on its own.
+            # This only waits; it does not try to defeat or bypass the check.
+            for _ in range(10):
+                if "just a moment" not in (await page.title()).casefold():
+                    break
+                await page.wait_for_timeout(1500)
+            has_products = """(pattern) => {
+                const re = new RegExp(pattern, 'i');
+                return [...document.querySelectorAll('a[href]')].some(a => {
+                    try { return re.test(new URL(a.href, location.href).pathname); }
+                    catch (e) { return false; }
+                });
+            }"""
+            try:
+                await page.wait_for_function(has_products, arg=adapter.product_url_regex, timeout=20000)
+            except Exception:
+                logger.info("[%s] No product links appeared for %r (no results, or page too slow)",
+                            adapter.website_name, query)
+            # Scroll a few times so lazily rendered result cards are in the DOM.
+            for _ in range(3):
+                await page.mouse.wheel(0, 2500)
+                await page.wait_for_timeout(700)
+            return await page.content(), page.url
+        except Exception as exc:
+            logger.warning("Browser URL search failed for %s / %s: %s", adapter.domain, query, exc)
+            return None, search_url
+        finally:
+            if context:
+                await context.close()
+
     async def search_store(self, session: AsyncSession, domain: str, query: str,
-                           max_results: int = 10, adapter: Optional[BaseStoreAdapter] = None) -> list[str]:
+                           max_results: int = 30, adapter: Optional[BaseStoreAdapter] = None) -> list[str]:
         adapter = adapter or self.get_adapter_for_domain(domain)
         async with self.semaphore:
             await asyncio.sleep(random.uniform(self.min_delay, self.max_delay))
-            if adapter.search_mode == "browser_form":
-                html, result_url = await self._browser_search(adapter, query)
+            if adapter.search_mode in ("browser_form", "browser_url"):
+                if adapter.search_mode == "browser_url":
+                    html, result_url = await self._browser_url_search(adapter, query)
+                else:
+                    html, result_url = await self._browser_search(adapter, query)
                 failure = page_failure_reason(html)
                 if failure:
                     logger.warning("[%s] Search unavailable (%s): %s", adapter.website_name, failure, result_url)

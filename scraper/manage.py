@@ -4,9 +4,8 @@ import json
 from database import ProductRepository
 
 DEFAULTS = {
-    "veli.store": ("Veli", "https://veli.store", "https://veli.store/", "veli"),
     "zoommer.ge": ("Zoommer", "https://zoommer.ge", "https://zoommer.ge/search/{query}", "zoommer"),
-    "alta.ge": ("Alta", "https://alta.ge", "https://alta.ge/en", "alta"),
+    "alta.ge": ("Alta", "https://alta.ge", "https://alta.ge/en/search/{query}", "alta"),
 }
 
 
@@ -27,7 +26,7 @@ def main():
     p = sub.add_parser("enable-website"); p.add_argument("domain")
     p = sub.add_parser("disable-product"); p.add_argument("id", type=int)
     p = sub.add_parser("enable-product"); p.add_argument("id", type=int)
-    p = sub.add_parser("seed-default-websites", help="Add Veli, Zoommer and Alta with retailer-specific search settings")
+    p = sub.add_parser("seed-default-websites", help="Add Zoommer and Alta with retailer-specific search settings")
     args = parser.parse_args()
     repo = ProductRepository(args.db)
     try:

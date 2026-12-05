@@ -13,9 +13,8 @@ from models import ProductOffer, SearchProduct, UpsertResult, Website
 PROJECT_DIR = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = PROJECT_DIR / "scraper.db"
 DEFAULT_WEBSITES = (
-    ("Veli", "veli.store", "https://veli.store", "https://veli.store/", "veli"),
     ("Zoommer", "zoommer.ge", "https://zoommer.ge", "https://zoommer.ge/search/{query}", "zoommer"),
-    ("Alta", "alta.ge", "https://alta.ge", "https://alta.ge/en", "alta"),
+    ("Alta", "alta.ge", "https://alta.ge", "https://alta.ge/en/search/{query}", "alta"),
 )
 
 
@@ -135,8 +134,6 @@ class ProductRepository:
                     ("https://zoommer.ge/search/{query}", "zoommer", "zoommer.ge"))
                 self.conn.execute("UPDATE websites SET search_url=?,adapter=? WHERE domain=?",
                     ("https://alta.ge/en", "alta", "alta.ge"))
-                self.conn.execute("UPDATE websites SET search_url=?,adapter=? WHERE domain=?",
-                    ("https://veli.store/", "veli", "veli.store"))
                 self.conn.execute("INSERT INTO schema_migrations(version,applied_at) VALUES(2,?)", (_now(),))
             search_seed_migration = self.conn.execute("SELECT 1 FROM schema_migrations WHERE version=3").fetchone()
             if not search_seed_migration:
@@ -253,6 +250,15 @@ class ProductRepository:
             for table in legacy_tables:
                 self.conn.execute(f'DROP TABLE IF EXISTS "{table}"')
             self.conn.execute("INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES(6,?)", (_now(),))
+
+            # Version 7: Veli is no longer searched (its site is offline for
+            # maintenance/restructuring), and Alta is searched through its
+            # /en/search/<query> route instead of the homepage search box.
+            if not self.conn.execute("SELECT 1 FROM schema_migrations WHERE version=7").fetchone():
+                self.conn.execute("DELETE FROM websites WHERE domain IN ('veli.store','www.veli.store')")
+                self.conn.execute("UPDATE websites SET search_url=?,adapter=? WHERE domain=?",
+                    ("https://alta.ge/en/search/{query}", "alta", "alta.ge"))
+                self.conn.execute("INSERT INTO schema_migrations(version,applied_at) VALUES(7,?)", (_now(),))
 
     def _ensure_website_row(self, name: str, domain: str) -> int:
         base = name if name.startswith(("http://", "https://")) else f"https://{domain}"
