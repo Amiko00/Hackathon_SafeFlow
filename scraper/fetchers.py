@@ -33,9 +33,15 @@ class HybridScraper:
         self._playwright = None
         self._browser: Optional[Browser] = None
 
+    def get_adapter_for_domain(self, domain: str) -> BaseStoreAdapter:
+        host = domain.removeprefix("www.")
+        return self.adapters.get(
+            host, GeorgianRetailAdapter(domain=host, website_name=host)
+        )
+
     def _get_adapter(self, url: str) -> BaseStoreAdapter:
         host = urlparse(url).netloc.removeprefix("www.")
-        return self.adapters.get(host, GeorgianRetailAdapter(domain=host, store_name=host))
+        return self.get_adapter_for_domain(host)
 
     async def _ensure_browser(self) -> Browser:
         if self._browser is None:
@@ -72,7 +78,6 @@ class HybridScraper:
         )
         page = await context.new_page()
 
-        # Abort heavy assets to speed up headless rendering
         await page.route(
             "**/*",
             lambda route: route.abort()
@@ -82,13 +87,61 @@ class HybridScraper:
 
         try:
             await page.goto(url, wait_until="domcontentloaded", timeout=25000)
-            await page.wait_for_timeout(1200)  # Allow dynamic price widgets to hydrate
+            await page.wait_for_timeout(1500)
             return await page.content()
         except Exception as exc:
             logger.error("Playwright fallback failed on %s: %s", url, exc)
             return None
         finally:
             await context.close()
+
+    async def search_store(
+        self,
+        session: AsyncSession,
+        domain: str,
+        query: str,
+        max_results: int = 5,
+    ) -> list[str]:
+        """Search a website for a product query and return matching product URLs."""
+        adapter = self.get_adapter_for_domain(domain)
+        search_url = adapter.build_search_url(query)
+
+        async with self.semaphore:
+            await asyncio.sleep(random.uniform(self.min_delay, self.max_delay))
+
+            html = await self._fetch_fast(session, search_url)
+            if html:
+                urls = adapter.extract_search_result_urls(
+                    html, base_url=search_url, limit=max_results
+                )
+                if urls:
+                    logger.info(
+                        "[%s] Found %d product URLs via fast search for '%s'",
+                        adapter.website_name,
+                        len(urls),
+                        query,
+                    )
+                    return urls
+
+            logger.info(
+                "[%s] Escalating search to Playwright for '%s'",
+                adapter.website_name,
+                query,
+            )
+            rendered_html = await self._fetch_playwright(search_url)
+            if not rendered_html:
+                return []
+
+            urls = adapter.extract_search_result_urls(
+                rendered_html, base_url=search_url, limit=max_results
+            )
+            logger.info(
+                "[%s] Found %d product URLs via Playwright for '%s'",
+                adapter.website_name,
+                len(urls),
+                query,
+            )
+            return urls
 
     async def scrape_url(self, session: AsyncSession, url: str) -> Optional[ProductOffer]:
         adapter = self._get_adapter(url)
@@ -99,18 +152,18 @@ class HybridScraper:
             # Tier 1: curl_cffi + JSON-LD
             html = await self._fetch_fast(session, url)
             if html:
-                offer = extract_json_ld(html, url=url, store=adapter.store_name)
+                offer = extract_json_ld(html, url=url, website=adapter.website_name)
                 if offer and offer.is_complete:
                     offer.extraction_source = "curl_cffi+json_ld"
                     return offer
 
-            # Tier 2: Playwright fallback (JSON-LD first, then DOM selectors)
+            # Tier 2: Playwright fallback
             logger.info("Escalating to Playwright for %s", url)
             rendered_html = await self._fetch_playwright(url)
             if not rendered_html:
                 return None
 
-            offer = extract_json_ld(rendered_html, url=url, store=adapter.store_name)
+            offer = extract_json_ld(rendered_html, url=url, website=adapter.website_name)
             if offer and offer.is_complete:
                 offer.extraction_source = "playwright+json_ld"
                 return offer

@@ -1,10 +1,85 @@
 import json
 import re
 from typing import Any, Optional
+from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 from models import ProductOffer
 
 IN_STOCK_TOKENS = ("instock", "in_stock", "მარაგშია", "ხელმისაწვდომია")
+
+CATEGORY_PREFIXES = (
+    r"^მობილური\s+ტელეფონი\s+",
+    r"^სმარტფონი\s+",
+    r"^ტელეფონი\s+",
+    r"^mobile\s+phone\s+",
+    r"^smartphone\s+",
+)
+
+GEORGIAN_COLOR_MAP = {
+    "შავი": "Black",
+    "თეთრი": "White",
+    "ლურჯი": "Blue",
+    "ცისფერი": "Blue",
+    "მწვანე": "Green",
+    "ვარდისფერი": "Pink",
+    "ყვითელი": "Yellow",
+    "იასამნისფერი": "Purple",
+    "წითელი": "Red",
+    "ნაცრისფერი": "Gray",
+    "ოქროსფერი": "Gold",
+    "ვერცხლისფერი": "Silver",
+    "ტიტანის": "Titanium",
+}
+
+IMPLIED_BRAND_PREFIXES = {
+    "iphone": "Apple",
+    "ipad": "Apple",
+    "macbook": "Apple",
+    "airpods": "Apple",
+    "galaxy": "Samsung",
+    "redmi": "Xiaomi",
+    "poco": "Xiaomi",
+    "pixel": "Google",
+}
+
+
+def normalize_product_name(raw_title: Optional[str], brand: Optional[str] = None) -> Optional[str]:
+    """Convert noisy store titles into a clean, general product name
+    (e.g. 'მობილური ტელეფონი iPhone 15 128 GB შავი (MTP03HX/A)' -> 'Apple iPhone 15 128GB Black').
+    """
+    if not raw_title:
+        return None
+
+    text = " ".join(raw_title.strip().split())
+
+    # 1. Strip Georgian/English category prefixes
+    for pattern in CATEGORY_PREFIXES:
+        text = re.sub(pattern, "", text, flags=re.IGNORECASE).strip()
+
+    # 2. Remove parenthetical SKU/model codes like "(MTP03HX/A)" or "(SM-S928B)"
+    text = re.sub(r"\s*\([A-Z0-9\-/]{4,}\)\s*", " ", text).strip()
+
+    # 3. Remove trailing hyphenated SKU codes like " - MTP03HX/A"
+    text = re.sub(r"\s+-\s+[A-Z0-9\-/]{4,}$", "", text).strip()
+
+    # 4. Normalize storage/memory formatting ("128 GB" -> "128GB", "1 TB" -> "1TB")
+    text = re.sub(r"(\d+)\s*(GB|TB|MB)", lambda m: f"{m.group(1)}{m.group(2).upper()}", text, flags=re.IGNORECASE)
+
+    # 5. Translate common Georgian color tokens to standard English names
+    tokens = text.split()
+    normalized_tokens = [GEORGIAN_COLOR_MAP.get(tok.lower(), tok) for tok in tokens]
+    text = " ".join(normalized_tokens)
+
+    # 6. Prepend canonical brand if missing from the general name
+    lower_text = text.lower()
+    if brand and brand.strip().lower() not in lower_text:
+        text = f"{brand.strip()} {text}"
+    else:
+        first_word = lower_text.split()[0] if lower_text else ""
+        if first_word in IMPLIED_BRAND_PREFIXES:
+            text = f"{IMPLIED_BRAND_PREFIXES[first_word]} {text}"
+
+    return " ".join(text.split())
 
 
 def clean_price(raw_value: Any) -> Optional[float]:
@@ -13,9 +88,7 @@ def clean_price(raw_value: Any) -> Optional[float]:
     if isinstance(raw_value, (int, float)):
         return float(raw_value)
 
-    # Strip GEL symbols, spaces, and normalize comma decimals
     cleaned = re.sub(r"[^\d.,]", "", str(raw_value)).replace(",", ".")
-    # Handle thousands separators like "1.299.00" -> "1299.00"
     if cleaned.count(".") > 1:
         parts = cleaned.split(".")
         cleaned = "".join(parts[:-1]) + "." + parts[-1]
@@ -48,7 +121,7 @@ def _find_product_nodes(payload: Any) -> list[dict[str, Any]]:
     return found
 
 
-def extract_json_ld(html: str, url: str, store: str) -> Optional[ProductOffer]:
+def extract_json_ld(html: str, url: str, website: str) -> Optional[ProductOffer]:
     soup = BeautifulSoup(html, "html.parser")
     scripts = soup.find_all("script", attrs={"type": "application/ld+json"})
 
@@ -84,16 +157,53 @@ def extract_json_ld(html: str, url: str, store: str) -> Optional[ProductOffer]:
         price = clean_price(raw_price)
         currency = offer_obj.get("priceCurrency", "GEL")
         in_stock = parse_availability(offer_obj.get("availability"))
+        raw_title = prod.get("name")
+        general_name = normalize_product_name(raw_title, brand=brand)
 
         return ProductOffer(
             url=url,
-            store=store,
-            title=prod.get("name"),
+            website=website,
+            raw_title=raw_title,
+            name=general_name,
             price=price,
             currency=currency,
             in_stock=in_stock,
             brand=brand,
-            sku=prod.get("sku") or prod.get("mpn"),
         )
 
     return None
+
+
+def extract_itemlist_urls(html: str, base_url: str) -> list[str]:
+    """Extract product URLs if a search/category page embeds Schema.org ItemList JSON-LD."""
+    soup = BeautifulSoup(html, "html.parser")
+    urls: list[str] = []
+
+    for script in soup.find_all("script", attrs={"type": "application/ld+json"}):
+        raw_text = script.string or script.get_text()
+        if not raw_text:
+            continue
+        try:
+            data = json.loads(raw_text.strip())
+        except json.JSONDecodeError:
+            continue
+
+        nodes = data if isinstance(data, list) else [data]
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            items = node.get("itemListElement", [])
+            if not isinstance(items, list):
+                continue
+            for entry in items:
+                if not isinstance(entry, dict):
+                    continue
+                target = entry.get("url") or (
+                    entry.get("item", {}).get("url")
+                    if isinstance(entry.get("item"), dict)
+                    else None
+                )
+                if target:
+                    urls.append(urljoin(base_url, str(target)))
+
+    return list(dict.fromkeys(urls))
