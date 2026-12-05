@@ -1,0 +1,29 @@
+{
+  "name": "ipove",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "workspaces": [
+    "packages/shared",
+    "apps/web",
+    "apps/server"
+  ],
+  "scripts": {
+    "predev": "npm run build -w packages/shared",
+    "dev": "concurrently -k -n api,web \"npm run dev -w apps/server\" \"npm run dev -w apps/web\"",
+    "build": "npm run build --workspaces",
+    "typecheck": "npm run typecheck --workspaces",
+    "pretest": "npm run build -w packages/shared",
+    "test": "vitest run",
+    "seed": "npm run build -w packages/shared && npm run seed -w apps/server",
+    "smoke": "node -e \"console.log('Smoke placeholder (T8)')\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "concurrently": "^9.0.0",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

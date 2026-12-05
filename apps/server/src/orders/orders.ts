@@ -1,0 +1,113 @@
+import { randomUUID } from 'node:crypto';
+import type { Database } from 'better-sqlite3';
+import { orderSchema } from '@ipove/shared';
+import type { Order } from '@ipove/shared';
+import { createAuditLogger } from '../audit/log.js';
+import { readCatalog } from '../catalog/repository.js';
+import { evaluate } from '../guard/evaluate.js';
+import type { PaymentAdapter, PaymentStatus } from '../payments/PaymentAdapter.js';
+import { readQuote } from '../quotes/quotes.js';
+import { ApiError } from '../routes/errors.js';
+import { readMandate } from './mandates.js';
+
+const orderColumns = `id, mandate_id AS mandateId, quote_id AS quoteId, status,
+  pay_id AS payId, amount, refunded, simulated, created_at AS createdAt`;
+
+function parseOrder(row: object): Order {
+  return orderSchema.parse({ ...row, simulated: Boolean('simulated' in row && row.simulated) });
+}
+
+export function createOrderService(db: Database, adapter: PaymentAdapter, now: () => Date) {
+  const log = createAuditLogger(db);
+
+  function getOrder(id: string): Order {
+    const row = db.prepare(`SELECT ${orderColumns} FROM orders WHERE id = ?`).get(id) as object | undefined;
+    if (!row) throw new ApiError(404, 'ORDER_NOT_FOUND', 'შეკვეთა ვერ მოიძებნა.');
+    return parseOrder(row);
+  }
+
+  const reserve = db.transaction((mandateId: string, quoteId: string) => {
+    const prior = db.prepare(`SELECT ${orderColumns} FROM orders WHERE mandate_id = ?`).get(mandateId) as object | undefined;
+    if (prior) return { kind: 'existing' as const, order: parseOrder(prior) };
+
+    const { mandate, exactProductId } = readMandate(db, mandateId);
+    const quote = readQuote(db, quoteId);
+    const entry = readCatalog(db).find(row => row.offer.id === quote.offerId);
+    const date = now();
+    const result = evaluate({ ...mandate, exactProductId }, quote, entry, date);
+    log('purchase_guard', 'demo', { mandateId, quoteId }, { ...result, hash: quote.hash });
+    if (!result.allow) return { kind: 'blocked' as const, reasons: result.reasons };
+
+    const changed = db.prepare("UPDATE mandates SET status = 'reserved' WHERE id = ? AND status = 'active'").run(mandateId);
+    if (changed.changes !== 1) return { kind: 'blocked' as const, reasons: ['MANDATE_NOT_ACTIVE'] };
+    const order: Order = {
+      id: randomUUID(), mandateId, quoteId, status: 'created', amount: quote.total,
+      refunded: 0, payId: null, simulated: true, createdAt: date.toISOString(),
+    };
+    const attemptId = randomUUID();
+    db.prepare(`
+      INSERT INTO orders (id, mandate_id, quote_id, status, amount, simulated, created_at)
+      VALUES (@id, @mandateId, @quoteId, @status, @amount, 1, @createdAt)
+    `).run(order);
+    db.prepare(`
+      INSERT INTO payment_attempts (id, order_id, merchant_payment_id, status, created_at)
+      VALUES (?, ?, ?, 'created', ?)
+    `).run(attemptId, order.id, attemptId, order.createdAt);
+    return { kind: 'reserved' as const, order, attemptId };
+  });
+
+  const savePayId = db.transaction((orderId: string, payId: string) => {
+    db.prepare('UPDATE orders SET pay_id = ? WHERE id = ?').run(payId, orderId);
+    db.prepare('UPDATE payment_attempts SET pay_id = ? WHERE order_id = ?').run(payId, orderId);
+  });
+
+  const applyStatus = db.transaction((orderId: string, payId: string | null, payment: PaymentStatus | null) => {
+    const order = getOrder(orderId);
+    if (!['created', 'unknown', 'pending', 'needs_action'].includes(order.status)) return order;
+    const currency = readQuote(db, order.quoteId).currency;
+    const status = payment && payment.amount === order.amount && payment.currency === currency
+      ? payment.status : 'unknown';
+    db.prepare('UPDATE orders SET status = ?, pay_id = COALESCE(?, pay_id) WHERE id = ?')
+      .run(status, payId, orderId);
+    db.prepare('UPDATE payment_attempts SET status = ?, pay_id = COALESCE(?, pay_id) WHERE order_id = ?')
+      .run(status, payId, orderId);
+    const mandateStatus = status === 'paid' ? 'used' : status === 'failed' ? 'closed' : null;
+    if (mandateStatus) {
+      db.prepare("UPDATE mandates SET status = ? WHERE id = ? AND status = 'reserved'")
+        .run(mandateStatus, order.mandateId);
+    }
+    log('payment_status', 'system', { orderId, mandateId: order.mandateId }, { status, simulated: true });
+    return getOrder(orderId);
+  });
+
+  async function readStatus(payId: string): Promise<PaymentStatus | null> {
+    try {
+      return await adapter.getStatus(payId);
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    getOrder,
+    async purchase(mandateId: string, quoteId: string) {
+      const result = reserve.immediate(mandateId, quoteId);
+      if (result.kind !== 'reserved') return result;
+      const { order, attemptId } = result;
+      let payId: string;
+      try {
+        ({ payId } = await adapter.charge({ amount: order.amount, merchantPaymentId: attemptId }));
+      } catch {
+        return { kind: 'charged' as const, order: applyStatus.immediate(order.id, null, null) };
+      }
+      // Persist the provider ID before reading status, so a later refresh can recover.
+      savePayId.immediate(order.id, payId);
+      return { kind: 'charged' as const, order: applyStatus.immediate(order.id, payId, await readStatus(payId)) };
+    },
+    async refresh(orderId: string) {
+      const order = getOrder(orderId);
+      if (!order.payId || !['created', 'unknown', 'pending', 'needs_action'].includes(order.status)) return order;
+      return applyStatus.immediate(orderId, order.payId, await readStatus(order.payId));
+    },
+  };
+}
