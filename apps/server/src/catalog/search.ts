@@ -5,7 +5,7 @@ import { cityKey, eta, meetsDeadline } from './delivery.js';
 import { normalize } from './matching.js';
 import { readCatalog } from './repository.js';
 
-type RankedOffer = CatalogEntry & { delivery: Delivery; total: number; preferences: string[] };
+export type RankedOffer = CatalogEntry & { delivery: Delivery; total: number; preferences: string[] };
 
 const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const compareEta = (a: Delivery, b: Delivery) => eta(a) === eta(b) ? 0 : eta(a) < eta(b) ? -1 : 1;
@@ -67,6 +67,13 @@ export function rankCatalog(entries: readonly CatalogEntry[], requirements: Requ
 
 export function createCatalog(db: Database) {
   return {
+    getOffers(productId: string, city: string) {
+      const destination = cityKey(city);
+      return readCatalog(db).filter(entry => entry.product.id === productId).flatMap(({ product, offer }) => {
+        const deliveries = offer.deliveries.filter(delivery => cityKey(delivery.city) === destination);
+        return deliveries.length ? [{ product, offer: { ...offer, deliveries } }] : [];
+      });
+    },
     search(requirements: Requirements, now?: Date) {
       return rankCatalog(readCatalog(db), requirements, now);
     },

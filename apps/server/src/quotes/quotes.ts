@@ -25,10 +25,16 @@ export function readQuote(db: Database, id: string): Quote {
   return quoteSchema.parse(row);
 }
 
-export function createQuote(db: Database, offerId: string, qty: number, city: string, now: Date): Quote {
+export function createQuote(
+  db: Database, offerId: string, qty: number, city: string, now: Date,
+  { checkoutOnly = false }: { checkoutOnly?: boolean } = {},
+): Quote {
   return db.transaction(() => {
     const offer = readCatalog(db).find(entry => entry.offer.id === offerId)?.offer;
     if (!offer) throw new ApiError(404, 'OFFER_NOT_FOUND', 'შეთავაზება ვერ მოიძებნა.');
+    if (checkoutOnly && !offer.canCheckout) {
+      throw new ApiError(409, 'CHECKOUT_UNSUPPORTED', 'ამ შეთავაზების შეძენა მიუწვდომელია.');
+    }
     const shipping = offer.deliveries.find(item => cityKey(item.city) === cityKey(city));
     if (!shipping) throw new ApiError(409, 'DELIVERY_UNAVAILABLE', 'ამ ქალაქში მიწოდება მიუწვდომელია.');
     const total = offer.price * qty + shipping.fee;

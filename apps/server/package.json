@@ -10,6 +10,8 @@
   },
   "dependencies": {
     "@ipove/shared": "*",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/server": "^2.4.0",
     "better-sqlite3": "^13.2.0",
     "csv-parse": "^7.0.3",
     "dotenv": "^17.2.0",
