@@ -6,6 +6,8 @@ import { cityKey } from '../catalog/delivery.js';
 import { readCatalog } from '../catalog/repository.js';
 import { createMandate, revokeMandate } from '../orders/mandates.js';
 import { createOrderService } from '../orders/orders.js';
+import { createCardService } from '../orders/cards.js';
+import type { PaymentAdapter } from '../payments/PaymentAdapter.js';
 import { simulatorOutcomes } from '../payments/SimulatorAdapter.js';
 import type { SimulatorAdapter } from '../payments/SimulatorAdapter.js';
 import { createQuote } from '../quotes/quotes.js';
@@ -28,10 +30,25 @@ const offerUpdate = z.strictObject({
 }).refine(input => input.price !== undefined || input.stock !== undefined || input.deliveryFee !== undefined)
   .refine(input => input.city === undefined || input.deliveryFee !== undefined);
 const simulatorInput = z.strictObject({ nextOutcome: z.enum(simulatorOutcomes) });
+const callbackInput = z.strictObject({ PaymentId: identifier.max(128) });
 
-export function purchaseRoutes(db: Database, simulator: SimulatorAdapter, now: () => Date) {
+export function purchaseRoutes(db: Database, adapter: PaymentAdapter, now: () => Date, simulator?: SimulatorAdapter) {
   const router = Router();
-  const orders = createOrderService(db, simulator, now);
+  const simulated = simulator !== undefined;
+  const orders = createOrderService(db, adapter, now, simulated);
+  const cards = createCardService(db, adapter, simulated, now);
+
+  router.post('/cards/enroll', async (_req, res) => {
+    res.status(201).json(await cards.enroll());
+  });
+  router.get('/cards/status', async (_req, res) => {
+    res.json(await cards.status());
+  });
+  router.post('/payments/callback', async (req, res) => {
+    const { PaymentId } = callbackInput.parse(req.body);
+    if (!(await cards.reconcile(PaymentId))) await orders.reconcile(PaymentId);
+    res.sendStatus(200);
+  });
 
   router.post('/quotes', (req, res) => {
     const { offerId, qty, city } = quoteInput.parse(req.body);
@@ -47,7 +64,7 @@ export function purchaseRoutes(db: Database, simulator: SimulatorAdapter, now: (
     const { mandateId, quoteId } = purchaseInput.parse(req.body);
     const result = await orders.purchase(mandateId, quoteId);
     if (result.kind === 'blocked') {
-      res.status(409).json({ blocked: true, reasons: result.reasons, simulated: true });
+      res.status(409).json({ blocked: true, reasons: result.reasons, simulated });
       return;
     }
     res.status(result.kind === 'existing' ? 200 : 201).json(result.order);
@@ -59,6 +76,7 @@ export function purchaseRoutes(db: Database, simulator: SimulatorAdapter, now: (
     res.json(await orders.refresh(req.params.id));
   });
   router.post('/admin/offers/:id', (req, res) => {
+    if (!simulator) throw new ApiError(404, 'SIMULATOR_ONLY', 'ეს მოქმედება მხოლოდ სიმულაციაშია ხელმისაწვდომი.');
     const input = offerUpdate.parse(req.body);
     const offerId = req.params.id;
     const offer = db.transaction(() => {
@@ -85,6 +103,7 @@ export function purchaseRoutes(db: Database, simulator: SimulatorAdapter, now: (
     res.json(offer);
   });
   router.post('/admin/simulator', (req, res) => {
+    if (!simulator) throw new ApiError(404, 'SIMULATOR_ONLY', 'ეს მოქმედება მხოლოდ სიმულაციაშია ხელმისაწვდომი.');
     simulator.setNextOutcome(simulatorInput.parse(req.body).nextOutcome);
     res.json({ ok: true, simulated: true });
   });

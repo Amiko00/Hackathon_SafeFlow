@@ -1,5 +1,4 @@
 import type { PaymentAdapter, PaymentStatus } from './PaymentAdapter.js';
-import { randomUUID } from 'node:crypto';
 
 export const simulatorOutcomes = ['success', 'declined', 'needs_action', 'timeout_after_charge', 'pending'] as const;
 type Outcome = typeof simulatorOutcomes[number];
@@ -12,8 +11,9 @@ export class SimulatorAdapter implements PaymentAdapter {
     this.nextOutcome = outcome;
   }
 
-  async enroll() {
-    const payId = `sim-enroll-${randomUUID()}`;
+  async enroll({ merchantPaymentId, amount }: Parameters<PaymentAdapter['enroll']>[0]) {
+    const payId = `sim-enroll-${merchantPaymentId}`;
+    this.payments.set(payId, { status: 'paid', amount, currency: 'GEL', refunded: 0 });
     return { url: `https://simulator.example/enroll/${payId}`, payId };
   }
 

@@ -134,6 +134,21 @@ const migrations = [
   ALTER TABLE mandates ADD COLUMN scope TEXT NOT NULL DEFAULT 'exact'
     CHECK (scope IN ('exact', 'requirements'));
   `,
+  `
+  CREATE TABLE card_enrollments (
+    sequence INTEGER PRIMARY KEY,
+    merchant_payment_id TEXT NOT NULL UNIQUE,
+    pay_id TEXT,
+    candidate_rec_id TEXT,
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    simulated INTEGER NOT NULL CHECK (simulated IN (0, 1)),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'failed', 'unknown')),
+    created_at TEXT NOT NULL,
+    UNIQUE (simulated, pay_id)
+  ) STRICT;
+  ALTER TABLE saved_cards ADD COLUMN enrollment_sequence INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX orders_provider_lookup ON orders(simulated, pay_id);
+  `,
 ];
 
 export function migrate(db: Database): void {

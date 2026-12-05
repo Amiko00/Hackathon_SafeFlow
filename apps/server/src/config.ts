@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { TbcOptions } from './payments/TbcAdapter.js';
 
 const optionalText = z.string().trim().optional();
 const schema = z.object({
@@ -28,4 +29,15 @@ export function parseEnv(env: NodeJS.ProcessEnv) {
     throw new Error('Invalid environment settings: ' + result.error.issues.map(issue => issue.path.join('.')).join(', '));
   }
   return result.data;
+}
+
+export function tbcOptions(env: ReturnType<typeof parseEnv>): TbcOptions {
+  const { TBC_BASE_URL, PUBLIC_BASE_URL, TBC_API_KEY, TBC_CLIENT_ID, TBC_CLIENT_SECRET, TBC_MAX_CHARGE_TETRI } = env;
+  if (!TBC_BASE_URL || !PUBLIC_BASE_URL || !TBC_API_KEY || !TBC_CLIENT_ID || !TBC_CLIENT_SECRET) {
+    throw new Error('TBC mode requires TBC credentials, TBC_BASE_URL and PUBLIC_BASE_URL');
+  }
+  return {
+    baseUrl: TBC_BASE_URL, publicBaseUrl: PUBLIC_BASE_URL, apiKey: TBC_API_KEY,
+    clientId: TBC_CLIENT_ID, clientSecret: TBC_CLIENT_SECRET, maxCharge: TBC_MAX_CHARGE_TETRI,
+  };
 }

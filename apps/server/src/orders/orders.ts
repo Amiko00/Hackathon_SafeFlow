@@ -17,7 +17,7 @@ function parseOrder(row: object): Order {
   return orderSchema.parse({ ...row, simulated: Boolean('simulated' in row && row.simulated) });
 }
 
-export function createOrderService(db: Database, adapter: PaymentAdapter, now: () => Date) {
+export function createOrderService(db: Database, adapter: PaymentAdapter, now: () => Date, simulated = true) {
   const log = createAuditLogger(db);
 
   function getOrder(id: string): Order {
@@ -37,18 +37,19 @@ export function createOrderService(db: Database, adapter: PaymentAdapter, now: (
     const result = evaluate({ ...mandate, exactProductId }, quote, entry, date);
     log('purchase_guard', 'demo', { mandateId, quoteId }, { ...result, hash: quote.hash });
     if (!result.allow) return { kind: 'blocked' as const, reasons: result.reasons };
+    adapter.validateCharge?.(quote.total);
 
     const changed = db.prepare("UPDATE mandates SET status = 'reserved' WHERE id = ? AND status = 'active'").run(mandateId);
     if (changed.changes !== 1) return { kind: 'blocked' as const, reasons: ['MANDATE_NOT_ACTIVE'] };
     const order: Order = {
       id: randomUUID(), mandateId, quoteId, status: 'created', amount: quote.total,
-      refunded: 0, payId: null, simulated: true, createdAt: date.toISOString(),
+      refunded: 0, payId: null, simulated, createdAt: date.toISOString(),
     };
     const attemptId = randomUUID();
     db.prepare(`
       INSERT INTO orders (id, mandate_id, quote_id, status, amount, simulated, created_at)
-      VALUES (@id, @mandateId, @quoteId, @status, @amount, 1, @createdAt)
-    `).run(order);
+      VALUES (@id, @mandateId, @quoteId, @status, @amount, @simulated, @createdAt)
+    `).run({ ...order, simulated: Number(simulated) });
     db.prepare(`
       INSERT INTO payment_attempts (id, order_id, merchant_payment_id, status, created_at)
       VALUES (?, ?, ?, 'created', ?)
@@ -63,12 +64,25 @@ export function createOrderService(db: Database, adapter: PaymentAdapter, now: (
 
   const applyStatus = db.transaction((orderId: string, payId: string | null, payment: PaymentStatus | null) => {
     const order = getOrder(orderId);
-    if (!['created', 'unknown', 'pending', 'needs_action'].includes(order.status)) return order;
+    if (order.status === 'failed' || order.status === 'refunded') return order;
     const currency = readQuote(db, order.quoteId).currency;
-    const status = payment && payment.amount === order.amount && payment.currency === currency
-      ? payment.status : 'unknown';
-    db.prepare('UPDATE orders SET status = ?, pay_id = COALESCE(?, pay_id) WHERE id = ?')
-      .run(status, payId, orderId);
+    const verified = payment && payment.amount === order.amount && payment.currency === currency ? payment : null;
+    const status = verified?.status ?? 'unknown';
+    const refundState = status === 'refund_pending' || status === 'partially_refunded' || status === 'refunded';
+    const captured = ['paid', 'refund_pending', 'partially_refunded'].includes(order.status);
+    // Refund notifications can advance a captured order. Stale capture states cannot roll it back.
+    if (captured && !refundState) return order;
+    if (refundState && !captured) return order;
+    let refunded = order.refunded;
+    if (status === 'partially_refunded' || status === 'refunded') {
+      const returned = verified?.returnedAmount;
+      if (returned === undefined || returned < refunded || returned > order.amount
+        || (status === 'refunded' ? returned !== order.amount : returned <= 0 || returned >= order.amount)) return order;
+      refunded = returned;
+    }
+    if (status === order.status && refunded === order.refunded) return order;
+    db.prepare('UPDATE orders SET status = ?, refunded = ?, pay_id = COALESCE(?, pay_id) WHERE id = ?')
+      .run(status, refunded, payId, orderId);
     db.prepare('UPDATE payment_attempts SET status = ?, pay_id = COALESCE(?, pay_id) WHERE order_id = ?')
       .run(status, payId, orderId);
     const mandateStatus = status === 'paid' ? 'used' : status === 'failed' ? 'closed' : null;
@@ -76,7 +90,7 @@ export function createOrderService(db: Database, adapter: PaymentAdapter, now: (
       db.prepare("UPDATE mandates SET status = ? WHERE id = ? AND status = 'reserved'")
         .run(mandateStatus, order.mandateId);
     }
-    log('payment_status', 'system', { orderId, mandateId: order.mandateId }, { status, simulated: true });
+    log('payment_status', 'system', { orderId, mandateId: order.mandateId }, { status, simulated });
     return getOrder(orderId);
   });
 
@@ -106,8 +120,13 @@ export function createOrderService(db: Database, adapter: PaymentAdapter, now: (
     },
     async refresh(orderId: string) {
       const order = getOrder(orderId);
-      if (!order.payId || !['created', 'unknown', 'pending', 'needs_action'].includes(order.status)) return order;
+      if (!order.payId || order.simulated !== simulated || order.status === 'failed' || order.status === 'refunded') return order;
       return applyStatus.immediate(orderId, order.payId, await readStatus(order.payId));
+    },
+    async reconcile(payId: string) {
+      const row = db.prepare('SELECT id FROM orders WHERE pay_id = ? AND simulated = ?')
+        .get(payId, Number(simulated)) as { id: string } | undefined;
+      if (row) applyStatus.immediate(row.id, payId, await readStatus(payId));
     },
   };
 }

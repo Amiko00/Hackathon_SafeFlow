@@ -25,7 +25,7 @@ it('normalizes all feeds and repeatedly seeds the same complete catalog', () => 
   try {
     seedCatalog(db);
     const first = readCatalog(db);
-    expect(first).toHaveLength(42);
+    expect(first).toHaveLength(43);
     expect(new Set(first.map(({ product }) => product.category)).size).toBe(3);
     expect(new Set(first.flatMap(({ offer }) => offer.deliveries.map(delivery => delivery.city))))
       .toEqual(new Set(['Tbilisi', 'Kutaisi', 'Batumi']));
@@ -34,8 +34,8 @@ it('normalizes all feeds and repeatedly seeds the same complete catalog', () => 
     expect(first.find(({ offer }) => offer.id === 'store-b:05')?.offer.stock).toBeNull();
     seedCatalog(db);
     expect(readCatalog(db)).toEqual(first);
-    expect(db.prepare('SELECT count(*) FROM products').pluck().get()).toBe(15);
-    expect(db.prepare('SELECT count(*) FROM deliveries').pluck().get()).toBe(126);
+    expect(db.prepare('SELECT count(*) FROM products').pluck().get()).toBe(16);
+    expect(db.prepare('SELECT count(*) FROM deliveries').pluck().get()).toBe(127);
     expect(createCatalog(db).search({ ...defaults, query: 'Aurex Echo' }, now).best?.product.model).toBe('Echo');
   } finally {
     db.close();

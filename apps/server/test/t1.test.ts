@@ -16,10 +16,10 @@ describe('SQLite migrations and audit log', () => {
   it('creates all tables, enables foreign keys, and can run again', () => {
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
     migrate(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(2);
+    expect(db.pragma('user_version', { simple: true })).toBe(3);
     expect(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").pluck().all())
       .toEqual([
-        'audit_events', 'deliveries', 'mandates', 'offers', 'orders', 'payment_attempts',
+        'audit_events', 'card_enrollments', 'deliveries', 'mandates', 'offers', 'orders', 'payment_attempts',
         'products', 'quotes', 'refunds', 'saved_cards', 'sessions',
       ]);
     expect(() => db.exec("INSERT INTO deliveries VALUES ('missing', 'Tbilisi', 0, NULL, 0)"))

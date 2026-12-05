@@ -4,10 +4,11 @@ import type { ErrorRequestHandler } from 'express';
 import type { Database } from 'better-sqlite3';
 import { ZodError } from 'zod';
 import { SimulatorAdapter } from './payments/SimulatorAdapter.js';
+import type { PaymentAdapter } from './payments/PaymentAdapter.js';
 import { ApiError } from './routes/errors.js';
 import { purchaseRoutes } from './routes/purchases.js';
 
-type AppOptions = { db?: Database; demoToken?: string; simulator?: SimulatorAdapter; now?: () => Date };
+type AppOptions = { db?: Database; demoToken?: string; simulator?: SimulatorAdapter; tbc?: PaymentAdapter; now?: () => Date };
 const digest = (value: string) => createHash('sha256').update(value).digest();
 
 export function createApp(paymentMode: 'sim' | 'tbc', options: AppOptions = {}) {
@@ -28,10 +29,10 @@ export function createApp(paymentMode: 'sim' | 'tbc', options: AppOptions = {}) 
     }
     next();
   });
-  if (paymentMode === 'sim' && options.db) {
-    app.use('/api', express.json(), purchaseRoutes(
-      options.db, options.simulator ?? new SimulatorAdapter(), options.now ?? (() => new Date()),
-    ));
+  const simulator = paymentMode === 'sim' ? options.simulator ?? new SimulatorAdapter() : undefined;
+  const adapter = simulator ?? (paymentMode === 'tbc' ? options.tbc : undefined);
+  if (adapter && options.db) {
+    app.use('/api', express.json(), purchaseRoutes(options.db, adapter, options.now ?? (() => new Date()), simulator));
   }
   const handleError: ErrorRequestHandler = (error, _req, res, _next) => {
     if (error instanceof ApiError) {
