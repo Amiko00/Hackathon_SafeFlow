@@ -1,0 +1,15 @@
+item_code,label,details,cost_tetri,units_left,cover_months,updated,family,maker,series,barcode,color,memory,volume,tbilisi_fee,tbilisi_days,kutaisi_fee,kutaisi_days,batumi_fee,batumi_days
+01,Aurex Echo · ყურსასმენები,გამოგონილი შეთავაზება,4200,5,12,2026-12-05T00:00:00Z,headphones,Aurex,Echo,,black,16 GB,,4500,2,4700,3,4900,4
+02,Aurex Echo · ყურსასმენები,გამოგონილი შეთავაზება,6275,5,12,2026-12-05T00:00:00Z,headphones,Aurex,Echo,,white,16 GB,,300,3,500,4,700,1
+03,Aurex Echo · ყურსასმენები,გამოგონილი შეთავაზება,6400,5,12,2026-12-05T00:00:00Z,headphones,Aurex,Echo,,black,32 GB,,300,4,500,1,700,2
+04,Aurex Air · ყურსასმენები,გამოგონილი შეთავაზება,6525,5,12,2026-12-05T00:00:00Z,headphones,Aurex,Air,,blue,8 GB,,300,1,500,2,700,3
+05,Vemora Wave · ყურსასმენები,გამოგონილი შეთავაზება,6650,,12,2026-12-05T00:00:00Z,headphones,Vemora,Wave,,black,16 GB,,300,2,500,3,700,4
+06,Lumo Mix · სამზარეულო,გამოგონილი შეთავაზება,6775,5,12,2026-12-05T00:00:00Z,kitchen,Lumo,Mix,,red,,1 L,300,3,500,4,700,1
+07,Lumo Mix · სამზარეულო,გამოგონილი შეთავაზება,6900,5,12,2026-12-05T00:00:00Z,kitchen,Lumo,Mix,,red,,2 L,300,4,500,1,700,2
+08,Lumo Mix · სამზარეულო,გამოგონილი შეთავაზება,7025,5,12,2026-12-05T00:00:00Z,kitchen,Lumo,Mix,,white,,1 L,300,1,500,2,700,3
+09,Taviri Brew · სამზარეულო,გამოგონილი შეთავაზება,7150,5,12,2026-12-05T00:00:00Z,kitchen,Taviri,Brew,,silver,,1 L,300,2,500,3,700,4
+10,Lumo Boil · სამზარეულო,გამოგონილი შეთავაზება,7275,5,12,2026-12-05T00:00:00Z,kitchen,Lumo,Boil,,black,,2 L,300,3,500,4,700,1
+11,Kvira Glow · კოსმეტიკა,გამოგონილი შეთავაზება,2600,5,,2026-12-05T00:00:00Z,cosmetics,Kvira,Glow,,rose,,30 mL,300,4,500,1,700,2
+12,Kvira Glow · კოსმეტიკა,გამოგონილი შეთავაზება,2725,5,,2026-12-05T00:00:00Z,cosmetics,Kvira,Glow,,rose,,50 mL,300,1,500,2,700,3
+13,Kvira Glow · კოსმეტიკა,გამოგონილი შეთავაზება,2850,5,,2026-12-05T00:00:00Z,cosmetics,Kvira,Glow,,peach,,30 mL,300,2,500,3,700,4
+14,Neravi Mist · კოსმეტიკა,გამოგონილი შეთავაზება,2975,5,,2026-12-05T00:00:00Z,cosmetics,Neravi,Mist,,clear,,50 mL,300,3,500,4,700,1

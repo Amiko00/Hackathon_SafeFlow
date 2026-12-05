@@ -1,0 +1,74 @@
+import type { Database } from 'better-sqlite3';
+import type { Delivery, Requirements } from '@ipove/shared';
+import type { CatalogEntry } from './adapters.js';
+import { cityKey, eta, meetsDeadline } from './delivery.js';
+import { normalize } from './matching.js';
+import { readCatalog } from './repository.js';
+
+type RankedOffer = CatalogEntry & { delivery: Delivery; total: number; preferences: string[] };
+
+const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+const compareEta = (a: Delivery, b: Delivery) => eta(a) === eta(b) ? 0 : eta(a) < eta(b) ? -1 : 1;
+
+function compareRank(a: RankedOffer, b: RankedOffer): number {
+  return b.preferences.length - a.preferences.length || a.total - b.total
+    || compareEta(a.delivery, b.delivery);
+}
+
+export function rankCatalog(entries: readonly CatalogEntry[], requirements: Requirements, now = new Date()) {
+  const rejected: { offerId: string; reasons: string[] }[] = [];
+  const ranked: RankedOffer[] = [];
+  const { category, qty, city, deadline, maxTotal } = requirements;
+  const query = normalize(requirements.query).split(' ').filter(Boolean);
+  for (const entry of entries) {
+    const { product, offer } = entry;
+    const attrs = new Map(Object.entries({ brand: product.brand, model: product.model, ...product.attrs })
+      .map(([key, value]) => [normalize(key), normalize(value)]));
+    const satisfies = ([key, value]: [string, string]) => attrs.get(normalize(key)) === normalize(value);
+    const haystack = normalize(`${product.brand} ${product.model} ${product.category} ${offer.title}`);
+    const reasons: string[] = [];
+    if (category !== null && product.category !== category) reasons.push('CATEGORY_MISMATCH');
+    if (!query.every(term => haystack.includes(term))) reasons.push('QUERY_MISMATCH');
+    if (!Object.entries(requirements.must).every(satisfies)) reasons.push('REQUIRED_ATTRIBUTE_MISMATCH');
+    if (offer.stock === null) reasons.push('STOCK_UNKNOWN');
+    else if (offer.stock < qty) reasons.push('INSUFFICIENT_STOCK');
+
+    const destinations = offer.deliveries.filter(delivery => city === null || cityKey(delivery.city) === cityKey(city));
+    const timely = deadline === null ? destinations : destinations.filter(delivery => meetsDeadline(delivery, deadline, now));
+    if (!destinations.length) reasons.push('DELIVERY_UNAVAILABLE');
+    else if (!timely.length) reasons.push('DEADLINE_UNMET');
+    // With no requested city, keep the selected published destination on the result.
+    const delivery = timely.sort((a, b) => a.fee - b.fee || compareEta(a, b) || compareText(a.city, b.city))[0];
+    const total = delivery ? offer.price * qty + delivery.fee : null;
+    if (total !== null && maxTotal !== null && total > maxTotal) reasons.push('OVER_BUDGET');
+
+    if (reasons.length) rejected.push({ offerId: offer.id, reasons });
+    if (!reasons.length && delivery && total !== null) {
+      ranked.push({
+        ...entry, delivery, total,
+        preferences: Object.entries(requirements.prefer).filter(satisfies).map(([key]) => key),
+      });
+    }
+  }
+
+  ranked.sort((a, b) => compareRank(a, b) || compareText(a.offer.id, b.offer.id));
+  rejected.sort((a, b) => compareText(a.offerId, b.offerId));
+  const checkout = ranked.filter(item => item.offer.canCheckout);
+  const best = checkout[0] ?? ranked[0] ?? null;
+  const otherStoreBest = ranked.find(item => !item.offer.canCheckout);
+  const bestNonCheckout = checkout.length && otherStoreBest && compareRank(otherStoreBest, checkout[0]) < 0
+    ? otherStoreBest : null;
+  const alternative = best && (checkout.length ? checkout : ranked).find(item => item !== best && (
+    item.total < best.total || compareEta(item.delivery, best.delivery) < 0
+    || item.preferences.some(key => !best.preferences.includes(key))
+  )) || null;
+  return { best, alternative, rejected, bestNonCheckout };
+}
+
+export function createCatalog(db: Database) {
+  return {
+    search(requirements: Requirements, now?: Date) {
+      return rankCatalog(readCatalog(db), requirements, now);
+    },
+  };
+}
