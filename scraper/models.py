@@ -3,6 +3,27 @@ from typing import Any, Optional
 
 
 @dataclass
+class Website:
+    id: int
+    name: str
+    domain: str
+    base_url: str
+    search_url: str
+    adapter: str = "generic"
+    active: bool = True
+    config: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class SearchProduct:
+    id: int
+    name: str
+    search_query: str
+    category: Optional[str] = None
+    active: bool = True
+
+
+@dataclass
 class ProductOffer:
     url: str
     website: str
@@ -17,8 +38,7 @@ class ProductOffer:
 
     @property
     def is_complete(self) -> bool:
-        """Minimum fields required to store the product."""
-        return bool(self.name and self.price is not None and self.price > 0)
+        return bool(self.url and self.name and self.price is not None and self.price > 0)
 
 
 @dataclass
@@ -28,4 +48,4 @@ class UpsertResult:
     price: float
     website: str
     date_gathered: str
-    action: str  # "inserted" | "updated"
+    action: str

@@ -1,55 +1,42 @@
 import argparse
-import sqlite3
 from pathlib import Path
+from database import ProductRepository
 
 
-def clear_database(db_path: str = "scraper.db", delete_file: bool = False) -> None:
-    path = Path(db_path)
-
-    if not path.exists():
-        print(f"Database file not found: {path}")
-        return
-
-    if delete_file:
-        for suffix in ("", "-wal", "-shm"):
-            target = Path(f"{path}{suffix}")
-            if target.exists():
-                target.unlink()
-        print(f"Deleted database file: {path}")
-        return
-
-    with sqlite3.connect(path) as conn:
-        table_exists = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='products'"
-        ).fetchone()
-
-        if not table_exists:
-            print(f"No 'products' table found in {path}.")
-            return
-
-        deleted_count = conn.execute("DELETE FROM products").rowcount
-
-        # Reset AUTOINCREMENT counter so new test entries start at id = 1
-        seq_exists = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
-        ).fetchone()
-        if seq_exists:
-            conn.execute("DELETE FROM sqlite_sequence WHERE name='products'")
-
-    print(f"Cleared {deleted_count} row(s) from '{path}' and reset ID counter.")
-
+def clear_database(db_path: str | None = None, scope: str = "observations", confirm: bool = False) -> None:
+    if not confirm:
+        raise SystemExit("Refusing to delete data without --yes")
+    repo = ProductRepository(db_path)
+    try:
+        with repo.conn:
+            if scope == "observations":
+                repo.conn.execute("DELETE FROM price_history")
+            elif scope == "discovered-products":
+                repo.conn.execute("DELETE FROM price_history")
+                repo.conn.execute("DELETE FROM products")
+            elif scope == "search-products":
+                repo.conn.execute("DELETE FROM price_history")
+                repo.conn.execute("DELETE FROM products")
+                repo.conn.execute("DELETE FROM search_products")
+            elif scope == "websites":
+                repo.conn.execute("DELETE FROM price_history")
+                repo.conn.execute("DELETE FROM products")
+                repo.conn.execute("DELETE FROM websites")
+            elif scope == "all":
+                repo.conn.execute("DELETE FROM price_history")
+                repo.conn.execute("DELETE FROM products")
+                repo.conn.execute("DELETE FROM search_products")
+                repo.conn.execute("DELETE FROM websites")
+            else:
+                raise ValueError(scope)
+        print(f"Cleared database scope: {scope}")
+    finally:
+        repo.close()
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Clear the scraper SQLite database for testing.")
-    parser.add_argument(
-        "--db",
-        default="scraper.db",
-        help="Path to the SQLite database file (default: scraper.db).",
-    )
-    parser.add_argument(
-        "--delete-file",
-        action="store_true",
-        help="Delete the .db file completely instead of just emptying the table.",
-    )
+    parser = argparse.ArgumentParser(description="Clear selected scraper database records")
+    parser.add_argument("--db", default=None, help="SQLite database path (default: project scraper.db)")
+    parser.add_argument("--scope", choices=["observations", "discovered-products", "search-products", "websites", "all"], default="observations")
+    parser.add_argument("--yes", action="store_true", help="Confirm deletion")
     args = parser.parse_args()
-    clear_database(db_path=args.db, delete_file=args.delete_file)
+    clear_database(args.db, args.scope, args.yes)

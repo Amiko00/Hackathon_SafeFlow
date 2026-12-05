@@ -5,7 +5,29 @@ from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 from models import ProductOffer
 
-IN_STOCK_TOKENS = ("instock", "in_stock", "მარაგშია", "ხელმისაწვდომია")
+IN_STOCK_TOKENS = ("instock", "in_stock", "in stock", "available in stores", "available", "მარაგშია", "მარაგში", "ხელმისაწვდომია")
+OUT_OF_STOCK_TOKENS = ("out of stock", "unavailable", "not available", "არ არის მარაგში", "ამოწურულია", "არ არის ხელმისაწვდომი")
+
+
+PAGE_CHALLENGE_MARKERS = ("cf-browser-verification", "Just a moment...", "Access denied")
+PAGE_MAINTENANCE_MARKERS = (
+    "ტექნიკური სამუშაოები",
+    "მიმდინარეობს ტექნიკური სამუშაოები",
+    "under maintenance",
+    "maintenance mode",
+)
+
+
+def page_failure_reason(html: Optional[str]) -> Optional[str]:
+    """Identify common non-content pages before treating them as empty results."""
+    if not html:
+        return "empty response"
+    lowered = html.casefold()
+    if any(marker.casefold() in lowered for marker in PAGE_CHALLENGE_MARKERS):
+        return "anti-bot/security challenge"
+    if any(marker.casefold() in lowered for marker in PAGE_MAINTENANCE_MARKERS):
+        return "retailer maintenance page"
+    return None
 
 CATEGORY_PREFIXES = (
     r"^მობილური\s+ტელეფონი\s+",
@@ -63,7 +85,7 @@ def normalize_product_name(raw_title: Optional[str], brand: Optional[str] = None
     text = re.sub(r"\s+-\s+[A-Z0-9\-/]{4,}$", "", text).strip()
 
     # 4. Normalize storage/memory formatting ("128 GB" -> "128GB", "1 TB" -> "1TB")
-    text = re.sub(r"(\d+)\s*(GB|TB|MB)", lambda m: f"{m.group(1)}{m.group(2).upper()}", text, flags=re.IGNORECASE)
+    text = re.sub(r"(\d+)\s*(GB|TB|MB)\b", lambda m: f"{m.group(1)}{m.group(2).upper()}", text, flags=re.IGNORECASE)
 
     # 5. Translate common Georgian color tokens to standard English names
     tokens = text.split()
@@ -83,17 +105,38 @@ def normalize_product_name(raw_title: Optional[str], brand: Optional[str] = None
 
 
 def clean_price(raw_value: Any) -> Optional[float]:
+    """Parse GEL prices without treating thousands separators as decimals.
+
+    Examples: "1,299 ₾" -> 1299, "1.299,50" -> 1299.50,
+    "1299.00 GEL" -> 1299.00.
+    """
     if raw_value is None:
         return None
     if isinstance(raw_value, (int, float)):
         return float(raw_value)
-
-    cleaned = re.sub(r"[^\d.,]", "", str(raw_value)).replace(",", ".")
-    if cleaned.count(".") > 1:
-        parts = cleaned.split(".")
-        cleaned = "".join(parts[:-1]) + "." + parts[-1]
+    text = str(raw_value).strip().replace("\u00a0", " ")
+    # Select the first contiguous amount; some product cards concatenate the
+    # current and crossed-out prices in one text node (e.g. 6499₾6999₾).
+    match = re.search(r"\d[\d,. ]*\d|\d", text)
+    if not match:
+        return None
+    cleaned = re.sub(r"\s+", "", match.group(0))
+    if not cleaned:
+        return None
+    if "," in cleaned and "." in cleaned:
+        # The rightmost punctuation is the decimal separator.
+        decimal = "," if cleaned.rfind(",") > cleaned.rfind(".") else "."
+        thousands = "." if decimal == "," else ","
+        cleaned = cleaned.replace(thousands, "").replace(decimal, ".")
+    elif "," in cleaned:
+        left, right = cleaned.rsplit(",", 1)
+        cleaned = left.replace(",", "") + ("." + right if len(right) in (1, 2) else right)
+    elif "." in cleaned:
+        left, right = cleaned.rsplit(".", 1)
+        cleaned = left.replace(".", "") + ("." + right if len(right) in (1, 2) else right)
     try:
-        return float(cleaned)
+        value = float(cleaned)
+        return value if value > 0 else None
     except ValueError:
         return None
 
@@ -102,6 +145,8 @@ def parse_availability(raw_avail: Any) -> bool:
     if not raw_avail:
         return False
     normalized = str(raw_avail).lower().strip()
+    if any(token in normalized for token in OUT_OF_STOCK_TOKENS):
+        return False
     return any(token in normalized for token in IN_STOCK_TOKENS)
 
 
@@ -138,38 +183,26 @@ def extract_json_ld(html: str, url: str, website: str) -> Optional[ProductOffer]
         if not products:
             continue
 
-        prod = products[0]
-        brand_raw = prod.get("brand")
-        brand = (
-            brand_raw.get("name")
-            if isinstance(brand_raw, dict)
-            else str(brand_raw) if brand_raw else None
-        )
-
-        offers_raw = prod.get("offers")
-        offer_obj = (
-            offers_raw[0]
-            if isinstance(offers_raw, list) and offers_raw
-            else offers_raw if isinstance(offers_raw, dict) else {}
-        )
-
-        raw_price = offer_obj.get("price") or offer_obj.get("lowPrice")
-        price = clean_price(raw_price)
-        currency = offer_obj.get("priceCurrency", "GEL")
-        in_stock = parse_availability(offer_obj.get("availability"))
-        raw_title = prod.get("name")
-        general_name = normalize_product_name(raw_title, brand=brand)
-
-        return ProductOffer(
-            url=url,
-            website=website,
-            raw_title=raw_title,
-            name=general_name,
-            price=price,
-            currency=currency,
-            in_stock=in_stock,
-            brand=brand,
-        )
+        for prod in products:
+            brand_raw = prod.get("brand")
+            brand = (brand_raw.get("name") if isinstance(brand_raw, dict)
+                     else str(brand_raw) if brand_raw else None)
+            offers_raw = prod.get("offers")
+            offer_list = offers_raw if isinstance(offers_raw, list) else [offers_raw] if isinstance(offers_raw, dict) else [{}]
+            for offer_obj in offer_list:
+                if not isinstance(offer_obj, dict):
+                    continue
+                raw_price = offer_obj.get("price") or offer_obj.get("lowPrice")
+                price = clean_price(raw_price)
+                raw_title = prod.get("name")
+                general_name = normalize_product_name(raw_title, brand=brand)
+                candidate = ProductOffer(
+                    url=url, website=website, raw_title=raw_title, name=general_name,
+                    price=price, currency=offer_obj.get("priceCurrency", "GEL"),
+                    in_stock=parse_availability(offer_obj.get("availability")), brand=brand,
+                )
+                if candidate.is_complete:
+                    return candidate
 
     return None
 
@@ -189,7 +222,14 @@ def extract_itemlist_urls(html: str, base_url: str) -> list[str]:
             continue
 
         nodes = data if isinstance(data, list) else [data]
+        expanded = []
         for node in nodes:
+            if isinstance(node, dict):
+                expanded.append(node)
+                graph = node.get("@graph")
+                if isinstance(graph, list):
+                    expanded.extend(graph)
+        for node in expanded:
             if not isinstance(node, dict):
                 continue
             items = node.get("itemListElement", [])
