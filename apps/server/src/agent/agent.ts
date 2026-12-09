@@ -1,3 +1,4 @@
+import { requestedPurchase } from '@ipove/shared';
 import type { Requirements } from '@ipove/shared';
 import type { Database } from 'better-sqlite3';
 import { explainRecommendation } from './explanation.js';
@@ -27,15 +28,18 @@ export function createShoppingAgent(
       const snapshot = sessions.read(sessionId);
       const requirements = await parseRequirements(llm, message, snapshot.requirements, date);
       const missing = missingRequirement(requirements);
+      const purchaseRequested = requestedPurchase(message,
+        snapshot.purchaseRequested && snapshot.asked && snapshot.requirements?.city === null
+        && snapshot.requirements.deadline !== null && requirements.city !== null);
       if (missing) {
-        sessions.save(sessionId, requirements, true, snapshot, date);
+        const revision = sessions.save(sessionId, requirements, true, purchaseRequested, snapshot.revision, date);
         if (!snapshot.asked) return { kind: 'question' as const, question: missing.question, requirements };
         const explanation = missing.code === 'CITY_REQUIRED'
           ? 'ქალაქის გარეშე მითითებულ ვადაში მიწოდებას ვერ შევამოწმებ.'
           : 'ძიებისთვის პროდუქტის დასახელება მჭირდება.';
         return {
           kind: 'results' as const, requirements, best: null, alternative: null,
-          bestNonCheckout: null, preferencesRelaxed: false, explanation,
+          bestNonCheckout: null, preferencesRelaxed: false, explanation, purchaseRequested: false, revision,
           reasons: [{ code: missing.code, message: explanation }],
         };
       }
@@ -49,10 +53,10 @@ export function createShoppingAgent(
       });
       const explanation = best ? await explainRecommendation(llm, best, alternative)
         : reasons.map(reason => reason.message).join(' ');
-      sessions.save(sessionId, requirements, false, snapshot, date);
+      const revision = sessions.save(sessionId, requirements, false, purchaseRequested, snapshot.revision, date);
       return {
         kind: 'results' as const, requirements, best, alternative, bestNonCheckout,
-        preferencesRelaxed, reasons, explanation,
+        preferencesRelaxed, reasons, explanation, purchaseRequested, revision,
       };
     },
   };

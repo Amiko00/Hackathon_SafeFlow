@@ -6,6 +6,7 @@ import { createAuditLogger } from '../audit/log.js';
 import { readCatalog } from '../catalog/repository.js';
 import { evaluate } from '../guard/evaluate.js';
 import type { PaymentAdapter, PaymentStatus } from '../payments/PaymentAdapter.js';
+import { readChatQuote } from '../quotes/chat-quotes.js';
 import { readQuote } from '../quotes/quotes.js';
 import { ApiError } from '../routes/errors.js';
 import { readMandate } from './mandates.js';
@@ -31,6 +32,13 @@ export function createOrderService(db: Database, adapter: PaymentAdapter, now: (
     if (prior) return { kind: 'existing' as const, order: parseOrder(prior) };
 
     const { mandate, exactProductId } = readMandate(db, mandateId);
+    const boundQuote = db.prepare(`
+      SELECT q.id FROM mandates m JOIN quotes q ON q.id = m.quote_id
+      WHERE m.id = ? AND q.chat_session_id IS NOT NULL
+    `).pluck().get(mandateId);
+    if (boundQuote ? boundQuote !== quoteId : readChatQuote(db, quoteId) !== null) {
+      throw new ApiError(409, 'QUOTE_MISMATCH', 'შეკვეთას თანხმობაში მითითებული შეთავაზება სჭირდება.');
+    }
     const quote = readQuote(db, quoteId);
     const entry = readCatalog(db).find(row => row.offer.id === quote.offerId);
     const date = now();

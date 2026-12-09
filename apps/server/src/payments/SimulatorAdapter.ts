@@ -11,6 +11,10 @@ export class SimulatorAdapter implements PaymentAdapter {
     this.nextOutcome = outcome;
   }
 
+  getNextOutcome(): Outcome {
+    return this.nextOutcome;
+  }
+
   async enroll({ merchantPaymentId, amount }: Parameters<PaymentAdapter['enroll']>[0]) {
     const payId = `sim-enroll-${merchantPaymentId}`;
     this.payments.set(payId, { status: 'paid', amount, currency: 'GEL', refunded: 0 });

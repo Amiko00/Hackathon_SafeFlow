@@ -18,7 +18,8 @@
     "pretest": "npm run build -w packages/shared",
     "test": "vitest run",
     "seed": "npm run build -w packages/shared && npm run seed -w apps/server",
-    "smoke": "node -e \"console.log('Smoke placeholder (T8)')\"",
+    "presmoke": "npm run build -w packages/shared",
+    "smoke": "tsx scripts/smoke.ts",
     "tbc:check": "tsx scripts/tbc-check.ts",
     "agent:eval": "npm run build -w packages/shared && tsx scripts/eval.ts"
   },

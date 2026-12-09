@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, MouseEvent } from 'react';
-import type { Order, Requirements } from '@ipove/shared';
-import type { Approval, AuditEntry, ChatReply, ShoppingApi } from './api/contracts';
+import type { Order, QuotePreview, Requirements } from '@ipove/shared';
+import type { AuditEntry, OfferChoice, PaymentMode, SearchReply, ShoppingApi } from './api/contracts';
+import { demoTokenKey, ShoppingApiError } from './api/http';
+import { canPoll, pollOrder } from './api/order-polling';
 import { ApprovalCard, OfferCard, OrderCard, Simulation } from './components/Checkout';
 import { attributeNames, categoryNames, money } from './labels';
 import { Admin } from './pages/Admin';
@@ -15,26 +17,23 @@ const examples = [
 
 type Message = { id: number; role: 'user' | 'assistant'; text: string };
 type Page = '/' | '/history' | '/admin';
-type View = { kind: 'approval'; approval: Approval } | { kind: 'order'; order: Order };
+type View = { kind: 'quote'; preview: QuotePreview } | { kind: 'order'; order: Order };
 
 function currentPage(): Page {
   const path = window.location.pathname;
   return path === '/admin' || path === '/history' ? path : '/';
 }
 
-const tokenKey = 'ipove.demoToken';
-
-function TokenDialog({ onClose }: { onClose: () => void }) {
+function TokenDialog({ value, onSave, onClose }: { value: string; onSave: (value: string) => void; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [token, setToken] = useState(() => sessionStorage.getItem(tokenKey) ?? '');
+  const [token, setToken] = useState(value);
   useEffect(() => { dialog.current?.showModal(); }, []);
   return (
     <dialog ref={dialog} className="panel token-dialog" aria-labelledby="token-heading" onClose={onClose}>
       <h2 id="token-heading">დემო ტოკენი</h2>
       <form onSubmit={event => {
         event.preventDefault();
-        if (token.trim()) sessionStorage.setItem(tokenKey, token.trim());
-        else sessionStorage.removeItem(tokenKey);
+        onSave(token.trim());
         dialog.current?.close();
       }}>
         <label className="field">ტოკენი
@@ -67,21 +66,28 @@ function RequirementChips({ requirements }: { requirements: Requirements }) {
   );
 }
 
-export function MockApp({ api }: { api: ShoppingApi }) {
+export function App({ api, mock }: { api: ShoppingApi; mock: boolean }) {
   const [page, setPage] = useState(currentPage);
   const [editingToken, setEditingToken] = useState(false);
+  const [token, setToken] = useState(() => sessionStorage.getItem(demoTokenKey) ?? '');
+  const [mode, setMode] = useState<PaymentMode | null>(mock ? 'sim' : null);
   const [message, setMessage] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
-  const [result, setResult] = useState<Extract<ChatReply, { kind: 'results' }> | null>(null);
+  const [result, setResult] = useState<SearchReply | null>(null);
   const [view, setView] = useState<View | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [events, setEvents] = useState<AuditEntry[] | null>(null);
   const [saved, setSaved] = useState<boolean | null>(null);
+  const [pollingId, setPollingId] = useState<string | null>(null);
   const activity = useRef<HTMLDivElement>(null);
   const checkout = useRef<HTMLDivElement>(null);
   const messageId = useRef(0);
   const requestInFlight = useRef(false);
+  const authorized = mock || !!token;
+  const simulated = mode === 'sim';
+  const orderId = view?.kind === 'order' ? view.order.id : undefined;
+  const shouldPoll = view?.kind === 'order' && canPoll(view.order.status);
 
   useEffect(() => {
     function syncPage() { setPage(currentPage()); }
@@ -91,18 +97,58 @@ export function MockApp({ api }: { api: ShoppingApi }) {
 
   useEffect(() => {
     let current = true;
-    api.cardStatus().then(value => { if (current) setSaved(value); })
-      .catch(() => { if (current) setError('ბარათის სტატუსი ვერ ჩაიტვირთა.'); });
+    api.paymentMode().then(value => { if (current) setMode(value); })
+      .catch(() => { if (current) setError('სერვერთან კავშირი ვერ დამყარდა.'); });
     return () => { current = false; };
   }, [api]);
 
   useEffect(() => {
-    if (page !== '/history') return;
+    if (!authorized) return;
+    let current = true;
+    setSaved(null);
+    api.cardStatus().then(value => { if (current) setSaved(value); })
+      .catch(issue => {
+        if (!current) return;
+        setError(issue instanceof Error ? issue.message : 'ბარათის სტატუსი ვერ ჩაიტვირთა.');
+      });
+    return () => { current = false; };
+  }, [api, authorized, token]);
+
+  useEffect(() => {
+    if (page !== '/history' || !authorized) return;
     let current = true;
     api.history().then(value => { if (current) setEvents(value); })
       .catch(() => { if (current) setError('ისტორია ვერ ჩაიტვირთა.'); });
     return () => { current = false; };
-  }, [api, page]);
+  }, [api, authorized, page, token]);
+
+  useEffect(() => {
+    if (!orderId || !shouldPoll || !authorized) {
+      setPollingId(null);
+      return;
+    }
+    setPollingId(orderId);
+    return pollOrder(
+      signal => api.refreshOrder(orderId, signal),
+      order => setView(current => current?.kind === 'order' && current.order.id === orderId
+        ? { kind: 'order', order } : current),
+      () => setPollingId(null),
+    );
+  }, [api, authorized, orderId, shouldPoll, token]);
+
+  function saveToken(value: string) {
+    if (value) sessionStorage.setItem(demoTokenKey, value);
+    else sessionStorage.removeItem(demoTokenKey);
+    if (value !== token && !mock) {
+      setMessages([]);
+      setResult(null);
+      setView(null);
+      setEvents(null);
+      setSaved(null);
+      setError('');
+    }
+    setToken(value);
+  }
 
   function navigate(next: Page) {
     if (next !== page) {
@@ -131,6 +177,7 @@ export function MockApp({ api }: { api: ShoppingApi }) {
       await run();
     } catch (issue) {
       setError(issue instanceof Error ? issue.message : 'მოქმედება ვერ შესრულდა. სცადე ხელახლა.');
+      if (issue instanceof ShoppingApiError && issue.status === 401) setEditingToken(true);
       if (page === '/') reveal(activity);
     } finally {
       requestInFlight.current = false;
@@ -147,21 +194,26 @@ export function MockApp({ api }: { api: ShoppingApi }) {
     event.preventDefault();
     const text = message.trim();
     if (!text) return;
+    if (!authorized) {
+      setEditingToken(true);
+      return;
+    }
     void work('შეთავაზებებს ვეძებ…', async () => {
-      setMessage('');
       setResult(null);
       setView(null);
-      addMessage('user', text);
       const reply = await api.chat(text);
+      setMessage('');
+      addMessage('user', text);
       addMessage('assistant', reply.message);
       if (reply.kind === 'results') setResult(reply);
       reveal(activity);
     });
   }
 
-  function select(offerId: string, requirements: Requirements) {
+  function select(choice: OfferChoice, results: SearchReply) {
     void work('პირობები იტვირთება…', async () => {
-      setView({ kind: 'approval', approval: await api.prepareApproval(offerId, requirements) });
+      const preview = await api.prepareQuote(choice, results);
+      setView({ kind: 'quote', preview: results.purchaseRequested ? preview : { ...preview, terms: null } });
       reveal(checkout);
     });
   }
@@ -188,7 +240,7 @@ export function MockApp({ api }: { api: ShoppingApi }) {
             <a href="/history" className={page === '/history' ? 'active' : ''} aria-current={page === '/history' ? 'page' : undefined}
               onClick={event => follow(event, '/history')}>ისტორია</a>
           </nav>
-          <Simulation />
+          {simulated && <Simulation />}
         </div>
       </header>
       <main id="main" className="shell main-shell">
@@ -236,24 +288,25 @@ export function MockApp({ api }: { api: ShoppingApi }) {
                   {result.offers.length > 0 && <section className="results" aria-labelledby="results-heading">
                     <h2 id="results-heading">შეთავაზებები</h2>
                     {result.offers.map((choice, index) => <OfferCard key={choice.offer.id} choice={choice} featured={index === 0}
-                      busy={busy !== null} onSelect={() => select(choice.offer.id, result.requirements)} />)}
+                      busy={busy !== null} onSelect={() => select(choice, result)} />)}
                   </section>}
                 </>}
                 <div ref={checkout} className="checkout-anchor">
-                  {view?.kind === 'approval' && <ApprovalCard approval={view.approval} busy={busy !== null}
+                  {view?.kind === 'quote' && <ApprovalCard preview={view.preview} simulated={simulated} busy={busy !== null}
                     onConfirm={() => { void work('შეკვეთა მუშავდება…', async () => {
-                      setView({ kind: 'order', order: await api.confirm(view.approval.mandate.id) });
+                      if (!view.preview.terms || !result?.purchaseRequested) return;
+                      setView({ kind: 'order', order: await api.confirm(view.preview.quote.id) });
                       reveal(checkout);
                     }); }}
                     onCancel={() => { void work('თანხმობა უქმდება…', async () => {
-                      await api.cancel(view.approval.mandate.id);
+                      await api.cancel(view.preview.quote.id);
                       setView(null);
-                      addMessage('assistant', 'შესყიდვა გაუქმდა.');
+                      if (view.preview.terms) addMessage('assistant', 'შესყიდვა გაუქმდა.');
                       reveal(activity);
                     }); }} />}
-                  {view?.kind === 'order' && <OrderCard order={view.order} busy={busy !== null}
+                  {view?.kind === 'order' && <OrderCard order={view.order} busy={busy !== null} polling={pollingId === view.order.id}
                     onRefresh={() => { void work('სტატუსი ახლდება…', async () => {
-                      setView({ kind: 'order', order: await api.order(view.order.id) });
+                      setView({ kind: 'order', order: await api.refreshOrder(view.order.id) });
                     }); }} />}
                 </div>
               </div>
@@ -261,14 +314,22 @@ export function MockApp({ api }: { api: ShoppingApi }) {
             <aside className="panel side-panel" aria-labelledby="wallet-title">
               <span className="wallet-icon" aria-hidden="true"><i /></span>
               <h2 id="wallet-title">გადახდები</h2>
-              <p>გადახდები სიმულირებულია. თანხა არ ჩამოიჭრება.</p>
-              <button type="button" className="button button-secondary" disabled={busy !== null || saved !== false}
-                onClick={() => { void work('სატესტო ბარათი ინახება…', async () => {
-                  await api.enrollCard();
+              {simulated && <p>გადახდები სიმულირებულია. თანხა არ ჩამოიჭრება.</p>}
+              {!authorized ? <button type="button" className="button button-secondary" onClick={() => setEditingToken(true)}>
+                დემო ტოკენის შეყვანა
+              </button> : <button type="button" className="button button-secondary" disabled={busy !== null || saved !== false}
+                onClick={() => { void work('ბარათის შენახვა მიმდინარეობს…', async () => {
+                  const enrollment = await api.enrollCard();
+                  if (!enrollment.simulated) {
+                    window.location.assign(enrollment.url);
+                    return;
+                  }
                   setSaved(await api.cardStatus());
                 }); }}>
-                {saved === null ? 'ბარათის სტატუსი იტვირთება…' : saved ? '✓ სატესტო ბარათი შენახულია' : 'სატესტო ბარათის შენახვა'}
-              </button>
+                {saved === null ? 'ბარათის სტატუსი იტვირთება…'
+                  : saved ? simulated ? '✓ სატესტო ბარათი შენახულია' : '✓ ბარათი შენახულია'
+                  : simulated ? 'სატესტო ბარათის შენახვა' : 'ბარათის შენახვა'}
+              </button>}
               <a className="text-link" href="/history" onClick={event => follow(event, '/history')}>აქტივობის ისტორია <span aria-hidden="true">↗</span></a>
             </aside>
           </div>
@@ -276,13 +337,15 @@ export function MockApp({ api }: { api: ShoppingApi }) {
         {page === '/history' && <>
           {busy && <p className="feedback" role="status">{busy}</p>}
           {error && <p className="feedback error" role="alert">{error}</p>}
-          <History events={events} onOrder={openOrder} />
+          {authorized ? <History events={events} simulated={simulated} onOrder={openOrder} />
+            : <button type="button" className="button button-secondary" onClick={() => setEditingToken(true)}>დემო ტოკენის შეყვანა</button>}
         </>}
-        {page === '/admin' && <Admin api={api} />}
+        {page === '/admin' && (authorized ? simulated && <Admin key={token} api={api} />
+          : <button type="button" className="button button-secondary" onClick={() => setEditingToken(true)}>დემო ტოკენის შეყვანა</button>)}
         <footer><span>იპოვე<span className="brand-dot">.</span></span>
           <button type="button" className="text-button" onClick={() => setEditingToken(true)}>დემო ტოკენი</button></footer>
       </main>
-      {editingToken && <TokenDialog onClose={() => setEditingToken(false)} />}
+      {editingToken && <TokenDialog value={token} onSave={saveToken} onClose={() => setEditingToken(false)} />}
     </>
   );
 }

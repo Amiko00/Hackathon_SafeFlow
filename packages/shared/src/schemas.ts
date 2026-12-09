@@ -99,6 +99,9 @@ export const orderStatusSchema = z.enum([
   'refunded',
 ]);
 
+export const approvalTermsSchema = mandateSchema.omit({ id: true, userId: true, status: true });
+export const quotePreviewSchema = z.object({ quote: quoteSchema, terms: approvalTermsSchema.nullable() });
+
 export const orderSchema = z.object({
   id: z.string(),
   mandateId: z.string(),

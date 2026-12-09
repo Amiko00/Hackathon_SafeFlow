@@ -7,7 +7,8 @@ const date = new Intl.DateTimeFormat('ka-GE', {
 
 export const money = (tetri: number) => `${gel.format(tetri / 100)} ₾`;
 export const timestamp = (value: string) => date.format(new Date(value));
-export const storeName = (storeId: string) => storeId === 'store-demo' ? 'დემო მაღაზია' : 'მაღაზია B';
+const stores: Record<string, string> = { 'store-demo': 'დემო მაღაზია', 'store-b': 'მაღაზია B', 'store-c': 'მაღაზია C' };
+export const storeName = (storeId: string) => Object.hasOwn(stores, storeId) ? stores[storeId] : storeId;
 export const categoryNames: Record<Product['category'], string> = {
   headphones: 'ყურსასმენები', kitchen: 'სამზარეულო', cosmetics: 'კოსმეტიკა',
 };

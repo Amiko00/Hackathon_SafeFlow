@@ -1,5 +1,5 @@
-import type { Order, Product } from '@ipove/shared';
-import type { Approval, OfferChoice } from '../api/contracts';
+import type { Order, Product, QuotePreview } from '@ipove/shared';
+import type { OfferChoice } from '../api/contracts';
 import { attributeNames, categoryNames, money, statusNames, storeName, timestamp } from '../labels';
 
 export function Simulation() {
@@ -28,7 +28,7 @@ export function OfferCard({ choice, featured, busy, onSelect }: {
           <div><dt>გარანტია</dt><dd>{offer.warrantyMonths === null ? 'დაუდასტურებელი' : `${offer.warrantyMonths} თვე`}</dd></div>
         </dl>
         <p className="offer-reason">{reason}</p>
-        <div className="offer-source">სატესტო მონაცემები · {timestamp(offer.fetchedAt)}</div>
+        <div className="offer-source">{offer.source === 'test data' ? 'სატესტო მონაცემები' : offer.source} · {timestamp(offer.fetchedAt)}</div>
         {offer.canCheckout ? (
           <button className="button button-primary" type="button" onClick={onSelect} disabled={busy}>
             პირობების ნახვა <span aria-hidden="true">↗</span>
@@ -39,36 +39,43 @@ export function OfferCard({ choice, featured, busy, onSelect }: {
   );
 }
 
-export function ApprovalCard({ approval, busy, onConfirm, onCancel }: {
-  approval: Approval; busy: boolean; onConfirm: () => void; onCancel: () => void;
+export function ApprovalCard({ preview, simulated, busy, onConfirm, onCancel }: {
+  preview: QuotePreview; simulated: boolean; busy: boolean; onConfirm: () => void; onCancel: () => void;
 }) {
-  const { mandate, quote } = approval;
-  const { productRules: rules } = mandate;
+  const { terms, quote } = preview;
+  const rules = terms?.productRules;
   return (
     <section className="panel checkout" aria-labelledby="approval-heading">
-      <div className="section-top"><h2 id="approval-heading">შესყიდვის პირობები</h2><Simulation /></div>
-      <h3>{[rules.brand, rules.model].filter(Boolean).join(' ')}</h3>
-      <p className="muted">{categoryNames[rules.category as Product['category']] ?? rules.category}
+      <div className="section-top"><h2 id="approval-heading">{terms ? 'შესყიდვის პირობები' : 'შეთავაზების ფასი'}</h2>
+        {simulated && <Simulation />}</div>
+      {rules && <><h3>{[rules.brand, rules.model].filter(Boolean).join(' ')}</h3>
+        <p className="muted">{categoryNames[rules.category as Product['category']] ?? rules.category}
         {Object.entries(rules.attrs).map(([key, value]) => <span key={key}> · {attributeNames[key] ?? key} {value}</span>)}
-      </p>
+        </p></>}
       <dl className="checkout-facts">
-        <div><dt>რაოდენობა</dt><dd>{mandate.qty}</dd></div>
-        <div><dt>მაღაზიები</dt><dd>{mandate.stores.map(storeName).join(', ')}</dd></div>
-        <div><dt>მიწოდების ქალაქი</dt><dd>{mandate.city}</dd></div>
-        <div><dt>მიწოდების ბოლო ვადა</dt><dd>{mandate.deadline ? timestamp(mandate.deadline) : 'არ არის მითითებული'}</dd></div>
-        <div><dt>ბიუჯეტის ზედა ზღვარი</dt><dd>{money(mandate.maxTotal)}</dd></div>
-        <div><dt>თანხმობის ვადა</dt><dd>{timestamp(mandate.expiresAt)}</dd></div>
+        <div><dt>რაოდენობა</dt><dd>{quote.qty}</dd></div>
+        <div><dt>მაღაზია</dt><dd>{storeName(quote.storeId)}</dd></div>
+        <div><dt>მიწოდების ქალაქი</dt><dd>{quote.city}</dd></div>
+        {terms && <>
+          <div><dt>მიწოდების ბოლო ვადა</dt><dd>{terms.deadline ?? 'არ არის მითითებული'}</dd></div>
+          <div><dt>თანხმობის ზედა ზღვარი</dt><dd>{money(terms.maxTotal)}</dd></div>
+        </>}
+        <div><dt>{terms ? 'თანხმობის ვადა' : 'ფასის მოქმედების ვადა'}</dt><dd>{timestamp(quote.expiresAt)}</dd></div>
       </dl>
       <div className="checkout-total"><span>ჯამი მიწოდებით</span><strong>{money(quote.total)}</strong></div>
       <div className="action-row">
-        <button className="button button-primary" type="button" disabled={busy} onClick={onConfirm}>ვადასტურებ</button>
-        <button className="button button-secondary" type="button" disabled={busy} onClick={onCancel}>გაუქმება</button>
+        {terms && <button className="button button-primary" type="button" disabled={busy} onClick={onConfirm}>ვადასტურებ</button>}
+        <button className="button button-secondary" type="button" disabled={busy} onClick={onCancel}>
+          {terms ? 'გაუქმება' : 'დახურვა'}
+        </button>
       </div>
     </section>
   );
 }
 
-export function OrderCard({ order, busy, onRefresh }: { order: Order; busy: boolean; onRefresh: () => void }) {
+export function OrderCard({ order, busy, polling, onRefresh }: {
+  order: Order; busy: boolean; polling: boolean; onRefresh: () => void;
+}) {
   return (
     <section className="panel checkout order-card" aria-labelledby="order-heading">
       <div className="section-top"><h2 id="order-heading">შეკვეთის სტატუსი</h2>{order.simulated && <Simulation />}</div>
@@ -77,7 +84,8 @@ export function OrderCard({ order, busy, onRefresh }: { order: Order; busy: bool
       </p>
       <div className="checkout-total"><span>შეკვეთის თანხა</span><strong>{money(order.amount)}</strong></div>
       {order.refunded > 0 && <p>დაბრუნებული თანხა {money(order.refunded)}</p>}
-      <button className="button button-secondary" type="button" onClick={onRefresh} disabled={busy}>სტატუსის განახლება</button>
+      {polling ? <p className="muted small">სტატუსი ავტომატურად მოწმდება…</p>
+        : <button className="button button-secondary" type="button" onClick={onRefresh} disabled={busy}>სტატუსის განახლება</button>}
     </section>
   );
 }

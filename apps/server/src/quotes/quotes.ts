@@ -1,10 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Database } from 'better-sqlite3';
 import { moneySchema, quoteSchema } from '@ipove/shared';
-import type { Quote } from '@ipove/shared';
+import type { ApprovalTerms, Product, Quote } from '@ipove/shared';
 import { readCatalog } from '../catalog/repository.js';
 import { cityKey } from '../catalog/delivery.js';
 import { ApiError } from '../routes/errors.js';
+
+type ChatQuote = { sessionId: string; revision: number; deadline: string | null; purchaseRequested: boolean };
+
+export function exactProductRules(product: Product): ApprovalTerms['productRules'] {
+  return { category: product.category, brand: product.brand, model: product.model, attrs: product.attrs };
+}
 
 export function hashQuote(quote: Omit<Quote, 'hash'>): string {
   // All quote fields are scalar. Sorting the keys defines the canonical JSON.
@@ -27,11 +33,12 @@ export function readQuote(db: Database, id: string): Quote {
 
 export function createQuote(
   db: Database, offerId: string, qty: number, city: string, now: Date,
-  { checkoutOnly = false }: { checkoutOnly?: boolean } = {},
+  { checkoutOnly = false, chat }: { checkoutOnly?: boolean; chat?: ChatQuote } = {},
 ): Quote {
   return db.transaction(() => {
-    const offer = readCatalog(db).find(entry => entry.offer.id === offerId)?.offer;
-    if (!offer) throw new ApiError(404, 'OFFER_NOT_FOUND', 'შეთავაზება ვერ მოიძებნა.');
+    const entry = readCatalog(db).find(item => item.offer.id === offerId);
+    if (!entry) throw new ApiError(404, 'OFFER_NOT_FOUND', 'შეთავაზება ვერ მოიძებნა.');
+    const { offer, product } = entry;
     if (checkoutOnly && !offer.canCheckout) {
       throw new ApiError(409, 'CHECKOUT_UNSUPPORTED', 'ამ შეთავაზების შეძენა მიუწვდომელია.');
     }
@@ -48,12 +55,19 @@ export function createQuote(
       expiresAt: new Date(now.getTime() + 10 * 60_000).toISOString(),
     };
     const quote = { ...fields, hash: hashQuote(fields) };
+    const terms: ApprovalTerms | null = chat?.purchaseRequested ? {
+      productRules: exactProductRules(product), qty, stores: [quote.storeId], maxTotal: total,
+      currency: quote.currency, city: quote.city, deadline: chat.deadline, expiresAt: quote.expiresAt,
+    } : null;
     db.prepare(`
       INSERT INTO quotes (id, offer_id, product_id, store_id, sku, qty, unit_price, delivery,
-        total, currency, city, eta_days, expires_at, hash)
+        total, currency, city, eta_days, expires_at, hash, chat_session_id, chat_revision, chat_terms)
       VALUES (@id, @offerId, @productId, @storeId, @sku, @qty, @unitPrice, @delivery,
-        @total, @currency, @city, @etaDays, @expiresAt, @hash)
-    `).run(quote);
+        @total, @currency, @city, @etaDays, @expiresAt, @hash, @sessionId, @revision, @terms)
+    `).run({
+      ...quote, sessionId: chat?.sessionId ?? null, revision: chat?.revision ?? null,
+      terms: terms ? JSON.stringify(terms) : null,
+    });
     return quote;
   }).immediate();
 }

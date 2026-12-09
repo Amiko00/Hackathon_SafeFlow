@@ -153,6 +153,15 @@ const migrations = [
   ALTER TABLE sessions ADD COLUMN chat_clarification_asked INTEGER NOT NULL DEFAULT 0
     CHECK (chat_clarification_asked IN (0, 1));
   `,
+  `
+  ALTER TABLE sessions ADD COLUMN chat_revision INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sessions ADD COLUMN chat_purchase_requested INTEGER NOT NULL DEFAULT 0
+    CHECK (chat_purchase_requested IN (0, 1));
+  ALTER TABLE quotes ADD COLUMN chat_session_id TEXT REFERENCES sessions(id);
+  ALTER TABLE quotes ADD COLUMN chat_revision INTEGER;
+  ALTER TABLE quotes ADD COLUMN chat_terms TEXT;
+  CREATE INDEX quotes_chat_lookup ON quotes(chat_session_id, chat_revision);
+  `,
 ];
 
 export function migrate(db: Database): void {

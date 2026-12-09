@@ -1,31 +1,38 @@
-import type { Delivery, Mandate, Offer, Order, Product, Quote, Requirements } from '@ipove/shared';
+import type { Delivery, Offer, Order, Product, QuotePreview, Requirements } from '@ipove/shared';
 
 export type OfferChoice = { offer: Offer; product: Product; delivery: Delivery; total: number; reason: string };
 export type ChatReply =
   | { kind: 'question'; message: string }
-  | { kind: 'results'; message: string; requirements: Requirements; offers: OfferChoice[] };
+  | {
+    kind: 'results'; message: string; requirements: Requirements; offers: OfferChoice[];
+    purchaseRequested: boolean; revision: number;
+  };
 
-export type Approval = { quote: Quote; mandate: Mandate };
+export type SearchReply = Extract<ChatReply, { kind: 'results' }>;
+export type PaymentMode = 'sim' | 'tbc';
 export type AuditEntry = {
   id: string;
   kind: 'approval' | 'cancel' | 'order' | 'card';
   createdAt: string;
   orderId?: string;
   status?: Order['status'];
+  simulated?: boolean;
 };
 
 export const simulatorOutcomes = ['success', 'declined', 'needs_action', 'timeout_after_charge', 'pending'] as const;
 export type SimulatorOutcome = typeof simulatorOutcomes[number];
 
 export interface ShoppingApi {
+  paymentMode(): Promise<PaymentMode>;
   chat(message: string): Promise<ChatReply>;
-  prepareApproval(offerId: string, requirements: Requirements): Promise<Approval>;
-  confirm(approvalId: string): Promise<Order>;
-  cancel(approvalId: string): Promise<void>;
+  prepareQuote(choice: OfferChoice, results: SearchReply): Promise<QuotePreview>;
+  confirm(quoteId: string): Promise<Order>;
+  cancel(quoteId: string): Promise<void>;
   order(id: string): Promise<Order>;
+  refreshOrder(id: string, signal?: AbortSignal): Promise<Order>;
   history(): Promise<AuditEntry[]>;
   cardStatus(): Promise<boolean>;
-  enrollCard(): Promise<void>;
+  enrollCard(): Promise<{ url: string; simulated: boolean }>;
   adminState(): Promise<{ offers: Offer[]; outcome: SimulatorOutcome }>;
   updateOffer(id: string, change: { price: number; stock: number; deliveryFee: number }): Promise<void>;
   setOutcome(outcome: SimulatorOutcome): Promise<void>;

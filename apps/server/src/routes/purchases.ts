@@ -4,24 +4,28 @@ import { z } from 'zod';
 import { moneySchema } from '@ipove/shared';
 import { cityKey } from '../catalog/delivery.js';
 import { readCatalog } from '../catalog/repository.js';
-import { createMandate, revokeMandate } from '../orders/mandates.js';
+import { approveChatQuote, createMandate, revokeMandate } from '../orders/mandates.js';
 import { createOrderService } from '../orders/orders.js';
 import { createCardService } from '../orders/cards.js';
 import type { PaymentAdapter } from '../payments/PaymentAdapter.js';
 import { simulatorOutcomes } from '../payments/SimulatorAdapter.js';
 import type { SimulatorAdapter } from '../payments/SimulatorAdapter.js';
 import { createQuote } from '../quotes/quotes.js';
+import { createChatQuote } from '../quotes/chat-quotes.js';
+import { listShoppingActivity } from '../audit/shopping-history.js';
 import { ApiError } from './errors.js';
 
 const identifier = z.string().trim().min(1);
 const instant = z.iso.datetime({ offset: true });
 const quoteInput = z.strictObject({ offerId: identifier, qty: z.int().positive(), city: identifier });
+const chatQuoteInput = quoteInput.extend({ sessionId: identifier.max(128), revision: z.int().positive() });
 const mandateInput = z.strictObject({
   sessionId: identifier, quoteId: identifier, scope: z.enum(['exact', 'requirements']),
   maxTotal: moneySchema, stores: z.array(identifier).min(1),
   deadline: z.union([z.iso.date(), instant]).nullable(), expiresAt: instant,
 });
 const purchaseInput = z.strictObject({ mandateId: identifier, quoteId: identifier });
+const chatApprovalInput = mandateInput.pick({ sessionId: true, quoteId: true });
 const offerUpdate = z.strictObject({
   price: moneySchema.optional(),
   stock: z.int().nonnegative().nullable().optional(),
@@ -51,11 +55,14 @@ export function purchaseRoutes(db: Database, adapter: PaymentAdapter, now: () =>
   });
 
   router.post('/quotes', (req, res) => {
-    const { offerId, qty, city } = quoteInput.parse(req.body);
-    res.status(201).json(createQuote(db, offerId, qty, city, now()));
+    const input = z.union([quoteInput, chatQuoteInput]).parse(req.body);
+    res.status(201).json('sessionId' in input ? createChatQuote(db, input, now())
+      : createQuote(db, input.offerId, input.qty, input.city, now()));
   });
   router.post('/mandates', (req, res) => {
-    res.status(201).json(createMandate(db, mandateInput.parse(req.body), now()));
+    const input = z.union([mandateInput, chatApprovalInput]).parse(req.body);
+    res.status(201).json('scope' in input ? createMandate(db, input, now())
+      : approveChatQuote(db, input.sessionId, input.quoteId, now()));
   });
   router.post('/mandates/:id/revoke', (req, res) => {
     res.json(revokeMandate(db, req.params.id));
@@ -74,6 +81,14 @@ export function purchaseRoutes(db: Database, adapter: PaymentAdapter, now: () =>
   });
   router.post('/orders/:id/refresh', async (req, res) => {
     res.json(await orders.refresh(req.params.id));
+  });
+  router.get('/audit', (req, res) => {
+    const { orderId } = z.strictObject({ orderId: identifier.optional() }).parse(req.query);
+    res.json({ events: listShoppingActivity(db, orderId) });
+  });
+  router.get('/admin/state', (_req, res) => {
+    if (!simulator) throw new ApiError(404, 'SIMULATOR_ONLY', 'ეს მოქმედება მხოლოდ სიმულაციაშია ხელმისაწვდომი.');
+    res.json({ offers: readCatalog(db).map(entry => entry.offer), outcome: simulator.getNextOutcome() });
   });
   router.post('/admin/offers/:id', (req, res) => {
     if (!simulator) throw new ApiError(404, 'SIMULATOR_ONLY', 'ეს მოქმედება მხოლოდ სიმულაციაშია ხელმისაწვდომი.');

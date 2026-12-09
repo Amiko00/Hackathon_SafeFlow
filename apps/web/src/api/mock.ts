@@ -1,6 +1,7 @@
-import type { Delivery, Offer, Order, Product, Requirements } from '@ipove/shared';
+import { requestedPurchase } from '@ipove/shared';
+import type { Delivery, Offer, Order, Product, QuotePreview, Requirements } from '@ipove/shared';
 import { simulatorOutcomes } from './contracts';
-import type { Approval, AuditEntry, OfferChoice, ShoppingApi, SimulatorOutcome } from './contracts';
+import type { AuditEntry, OfferChoice, ShoppingApi, SimulatorOutcome } from './contracts';
 
 const categoryTerms: Record<Product['category'], RegExp> = {
   headphones: /ყურსასმენ|headphone|aurex/i,
@@ -66,7 +67,8 @@ const outcomeStatus: Record<SimulatorOutcome, Order['status']> = {
 export function createMockApi(): ShoppingApi {
   let state = loadState();
   let clarification: string | null = null;
-  const drafts = new Map<string, Approval>();
+  let revision = 0;
+  const drafts = new Map<string, { preview: QuotePreview; mandateId: string; revision: number }>();
   const cancelled = new Set<string>();
   const delay = () => new Promise<void>(resolve => setTimeout(resolve, 230));
   const save = (next: MockState) => {
@@ -87,12 +89,21 @@ export function createMockApi(): ShoppingApi {
     return offer.deliveries.find(delivery => delivery.city === city);
   }
 
+  async function getOrder(id: string): Promise<Order> {
+    await delay();
+    const order = state.orders.find(item => item.id === id);
+    if (!order) throw new Error('შეკვეთა ვერ მოიძებნა.');
+    return order;
+  }
+
   return {
+    async paymentMode() { return 'sim'; },
     async chat(message) {
       await delay();
       const followup = clarification;
       const requirements = getRequirements(followup ? `${followup} ${message}` : message);
       clarification = null;
+      revision += 1;
       if (!followup && requirements.category && !requirements.city) {
         clarification = message;
         return { kind: 'question', message: 'რომელ ქალაქში გჭირდება მიწოდება?' };
@@ -112,13 +123,16 @@ export function createMockApi(): ShoppingApi {
       }
       offers.sort((a, b) => Number(b.offer.canCheckout) - Number(a.offer.canCheckout) || a.total - b.total);
       return {
-        kind: 'results', requirements, offers,
+        kind: 'results', requirements, offers, revision,
+        purchaseRequested: requestedPurchase(message, followup !== null && requestedPurchase(followup)),
         message: offers.length ? 'შენს მოთხოვნებს ეს შეთავაზებები შეესაბამება.'
           : 'შესაბამისი სატესტო შეთავაზება ვერ ვიპოვე. სცადე სხვა კატეგორია, ქალაქი ან ბიუჯეტი.',
       };
     },
-    async prepareApproval(offerId, requirements) {
+    async prepareQuote(choice, result) {
       await delay();
+      const { requirements } = result;
+      const offerId = choice.offer.id;
       const offer = getOffer(offerId);
       const product = sampleProducts.find(item => item.id === offer.productId);
       const delivery = findDelivery(offer, requirements.city);
@@ -126,44 +140,48 @@ export function createMockApi(): ShoppingApi {
         throw new Error('ეს შეთავაზება შეძენისთვის მიუწვდომელია.');
       }
       const total = offer.price * requirements.qty + delivery.fee;
-      const maxTotal = requirements.maxTotal ?? total;
-      if (!Number.isSafeInteger(total) || total > maxTotal) throw new Error('შეთავაზება ბიუჯეტს აჭარბებს.');
+      if (!Number.isSafeInteger(total) || (requirements.maxTotal !== null && total > requirements.maxTotal)) {
+        throw new Error('შეთავაზება ბიუჯეტს აჭარბებს.');
+      }
       const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
       const quoteId = crypto.randomUUID();
       const amountBytes = new TextEncoder().encode(JSON.stringify([quoteId, offerId, total, delivery.city, expiresAt]));
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', amountBytes));
       const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
-      const draft: Approval = {
+      const preview: QuotePreview = {
         quote: {
           id: quoteId, hash, offerId, productId: product.id, storeId: offer.storeId, sku: offer.sku,
           unitPrice: offer.price, qty: requirements.qty, expiresAt, city: delivery.city, currency: 'GEL',
           delivery: delivery.fee, etaDays: delivery.verified ? delivery.etaDays : null, total,
         },
-        mandate: {
-          id: crypto.randomUUID(), userId: 'demo', qty: requirements.qty, expiresAt, city: delivery.city,
+        terms: result.purchaseRequested ? {
+          qty: requirements.qty, expiresAt, city: delivery.city,
           productRules: { category: product.category, brand: product.brand, model: product.model, attrs: product.attrs },
-          status: 'active', stores: [offer.storeId], maxTotal, currency: 'GEL', deadline: requirements.deadline,
-        },
+          stores: [offer.storeId], maxTotal: total, currency: 'GEL', deadline: requirements.deadline,
+        } : null,
       };
-      drafts.set(draft.mandate.id, draft);
-      return structuredClone(draft);
+      drafts.set(quoteId, { preview, mandateId: crypto.randomUUID(), revision: result.revision });
+      return structuredClone(preview);
     },
-    async confirm(approvalId) {
+    async confirm(quoteId) {
       await delay();
-      const existing = state.orders.find(order => order.mandateId === approvalId);
+      const draft = drafts.get(quoteId);
+      if (!draft?.preview.terms || cancelled.has(quoteId)) {
+        throw new Error('შესყიდვისთვის ჩატში პირდაპირ მოითხოვე ყიდვა.');
+      }
+      const existing = state.orders.find(order => order.mandateId === draft.mandateId);
       if (existing) return existing;
-      const draft = drafts.get(approvalId);
-      if (!draft || cancelled.has(approvalId) || Date.parse(draft.mandate.expiresAt) <= Date.now()) {
+      if (draft.revision !== revision || Date.parse(draft.preview.terms.expiresAt) <= Date.now()) {
         throw new Error('თანხმობის ვადა ამოიწურა. ხელახლა აირჩიე შეთავაზება.');
       }
-      const { quote } = draft;
+      const { quote } = draft.preview;
       const live = getOffer(quote.offerId);
       if (live.price !== quote.unitPrice || findDelivery(live, quote.city)?.fee !== quote.delivery
         || live.stock === null || live.stock < quote.qty || !live.canCheckout) {
         throw new Error('შეთავაზება შეიცვალა. განაახლე ძიება და გადაამოწმე პირობები.');
       }
       const order: Order = {
-        id: crypto.randomUUID(), mandateId: approvalId, quoteId: quote.id, status: outcomeStatus[state.outcome],
+        id: crypto.randomUUID(), mandateId: draft.mandateId, quoteId: quote.id, status: outcomeStatus[state.outcome],
         payId: null, amount: quote.total, refunded: 0, simulated: true, createdAt: new Date().toISOString(),
       };
       save({ ...state, orders: [order, ...state.orders], history: [event('order', order), event('approval'), ...state.history] });
@@ -171,22 +189,19 @@ export function createMockApi(): ShoppingApi {
     },
     async cancel(id) {
       await delay();
-      if (drafts.has(id) && !cancelled.has(id)) {
+      if (drafts.get(id)?.preview.terms && !cancelled.has(id)) {
         cancelled.add(id);
         save({ ...state, history: [event('cancel'), ...state.history] });
       }
     },
-    async order(id) {
-      await delay();
-      const order = state.orders.find(item => item.id === id);
-      if (!order) throw new Error('შეკვეთა ვერ მოიძებნა.');
-      return order;
-    },
+    order: getOrder,
+    refreshOrder: getOrder,
     async history() { await delay(); return state.history; },
     async cardStatus() { await delay(); return state.saved; },
     async enrollCard() {
       await delay();
       if (!state.saved) save({ ...state, saved: true, history: [event('card'), ...state.history] });
+      return { url: 'https://simulator.example/enroll', simulated: true };
     },
     async adminState() { await delay(); return { offers: state.offers, outcome: state.outcome }; },
     async updateOffer(id, { price, stock, deliveryFee }) {

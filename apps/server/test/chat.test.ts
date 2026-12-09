@@ -4,22 +4,11 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { createShoppingAgent } from '../src/agent/agent.js';
-import type { LlmClient, LlmRequest } from '../src/agent/llm.js';
 import type { CatalogConnector } from '../src/agent/search.js';
 import { seedCatalog } from '../src/catalog/repository.js';
 import { openDatabase } from '../src/db/index.js';
 import { connectInMemoryCatalogClient } from '../src/mcp/client.js';
-
-class FakeLlmClient implements LlmClient {
-  readonly calls: LlmRequest[] = [];
-  constructor(private readonly responses: string[]) {}
-  async complete(request: LlmRequest) {
-    this.calls.push(request);
-    const response = this.responses.shift();
-    if (response === undefined) throw new Error('Unexpected model request');
-    return response;
-  }
-}
+import { FakeLlmClient } from '../test-support/fake-llm.js';
 
 const date = () => new Date('2026-12-08T21:00:00Z');
 const aurex = { category: 'headphones', query: 'Aurex Echo', city: 'Tbilisi', must: { color: 'black' } };
