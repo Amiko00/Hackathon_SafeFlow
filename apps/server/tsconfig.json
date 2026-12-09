@@ -6,6 +6,7 @@
   "include": [
     "src",
     "test",
-    "../../scripts/tbc-check.ts"
+    "../../scripts/tbc-check.ts",
+    "../../scripts/eval.ts"
   ]
 }

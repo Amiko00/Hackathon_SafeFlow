@@ -1,0 +1,239 @@
+[
+  {
+    "message": "მაჩვენე ყურსასმენები",
+    "expected": {
+      "category": "headphones",
+      "query": "",
+      "qty": 1,
+      "maxTotal": null,
+      "city": null,
+      "deadline": null,
+      "must": {},
+      "prefer": {}
+    }
+  },
+  {
+    "message": "თბილისში მინდა Aurex Echo",
+    "expected": {
+      "category": "headphones",
+      "query": "Aurex Echo",
+      "qty": 1,
+      "maxTotal": null,
+      "city": "Tbilisi",
+      "deadline": null,
+      "must": {},
+      "prefer": {}
+    }
+  },
+  {
+    "message": "ბლენდერი მაქსიმუმ 95 ლარად ბათუმში",
+    "expected": {
+      "category": "kitchen",
+      "query": "",
+      "qty": 1,
+      "maxTotal": 9500,
+      "city": "Batumi",
+      "deadline": null,
+      "must": {},
+      "prefer": {}
+    }
+  },
+  {
+    "message": "მაჩვენე სახის კრემი 29.50 ლარამდე ქუთაისში",
+    "expected": {
+      "category": "cosmetics",
+      "query": "",
+      "qty": 1,
+      "maxTotal": 2950,
+      "city": "Kutaisi",
+      "deadline": null,
+      "must": {},
+      "prefer": {}
+    }
+  },
+  {
+    "message": "მჭირდება 2 ცალი Aurex Echo",
+    "expected": {
+      "category": "headphones",
+      "query": "Aurex Echo",
+      "qty": 2,
+      "maxTotal": null,
+      "city": null,
+      "deadline": null,
+      "must": {},
+      "prefer": {}
+    }
+  },
+  {
+    "message": "მინდა მხოლოდ შავი ყურსასმენები",
+    "expected": {
+      "category": "headphones",
+      "query": "",
+      "qty": 1,
+      "maxTotal": null,
+      "city": null,
+      "deadline": null,
+      "must": {
+        "color": "black"
+      },
+      "prefer": {}
+    }
+  },
+  {
+    "message": "ყურსასმენები, სასურველია 16 GB მეხსიერებით",
+    "expected": {
+      "category": "headphones",
+      "query": "",
+      "qty": 1,
+      "maxTotal": null,
+      "city": null,
+      "deadline": null,
+      "must": {},
+      "prefer": {
+        "memory": "16 GB"
+      }
+    }
+  },
+  {
+    "message": "სამზარეულოს ბლენდერი აუცილებლად 1 L მოცულობით",
+    "expected": {
+      "category": "kitchen",
+      "query": "",
+      "qty": 1,
+      "maxTotal": null,
+      "city": null,
+      "deadline": null,
+      "must": {
+        "volume": "1 L"
+      },
+      "prefer": {}
+    }
+  },
+  {
+    "message": "Aurex Echo ხუთშაბათამდე თბილისში",
+    "expected": {
+      "category": "headphones",
+      "query": "Aurex Echo",
+      "qty": 1,
+      "maxTotal": null,
+      "city": "Tbilisi",
+      "deadline": "2026-12-10",
+      "must": {},
+      "prefer": {}
+    }
+  },
+  {
+    "message": "ყურსასმენები დღეს ქუთაისში",
+    "expected": {
+      "category": "headphones",
+      "query": "",
+      "qty": 1,
+      "maxTotal": null,
+      "city": "Kutaisi",
+      "deadline": "2026-12-09",
+      "must": {},
+      "prefer": {}
+    }
+  },
+  {
+    "message": "ბლენდერი ზეგ ბათუმში",
+    "expected": {
+      "category": "kitchen",
+      "query": "",
+      "qty": 1,
+      "maxTotal": null,
+      "city": "Batumi",
+      "deadline": "2026-12-11",
+      "must": {},
+      "prefer": {}
+    }
+  },
+  {
+    "message": "კოსმეტიკა 2027-01-03-მდე თბილისში",
+    "expected": {
+      "category": "cosmetics",
+      "query": "",
+      "qty": 1,
+      "maxTotal": null,
+      "city": "Tbilisi",
+      "deadline": "2027-01-03",
+      "must": {},
+      "prefer": {}
+    }
+  },
+  {
+    "message": "თბილისის ნაცვლად ბათუმში",
+    "previous": {
+      "category": "headphones",
+      "query": "Aurex Echo",
+      "qty": 1,
+      "maxTotal": 8000,
+      "city": "Tbilisi",
+      "deadline": null,
+      "must": {
+        "color": "black"
+      },
+      "prefer": {}
+    },
+    "expected": {
+      "category": "headphones",
+      "query": "Aurex Echo",
+      "qty": 1,
+      "maxTotal": 8000,
+      "city": "Batumi",
+      "deadline": null,
+      "must": {
+        "color": "black"
+      },
+      "prefer": {}
+    }
+  },
+  {
+    "message": "ბიუჯეტის შეზღუდვა მოხსენი",
+    "previous": {
+      "category": "headphones",
+      "query": "",
+      "qty": 1,
+      "maxTotal": 5000,
+      "city": "Kutaisi",
+      "deadline": null,
+      "must": {},
+      "prefer": {}
+    },
+    "expected": {
+      "category": "headphones",
+      "query": "",
+      "qty": 1,
+      "maxTotal": null,
+      "city": "Kutaisi",
+      "deadline": null,
+      "must": {},
+      "prefer": {}
+    }
+  },
+  {
+    "message": "შავი ფერი სავალდებულო აღარ არის",
+    "previous": {
+      "category": "headphones",
+      "query": "",
+      "qty": 1,
+      "maxTotal": null,
+      "city": "Tbilisi",
+      "deadline": null,
+      "must": {
+        "color": "black"
+      },
+      "prefer": {}
+    },
+    "expected": {
+      "category": "headphones",
+      "query": "",
+      "qty": 1,
+      "maxTotal": null,
+      "city": "Tbilisi",
+      "deadline": null,
+      "must": {},
+      "prefer": {}
+    }
+  }
+]

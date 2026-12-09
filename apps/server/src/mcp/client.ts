@@ -1,9 +1,13 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
+import type { Transport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { InMemoryTransport } from '@modelcontextprotocol/server';
+import type { Database } from 'better-sqlite3';
 import { z } from 'zod';
 import { getCheckoutQuote, getOffers, searchProducts } from './contracts.js';
+import { createMcpServer } from './server.js';
 
 export async function connectCatalogClient({ dbPath }: { dbPath?: string } = {}) {
   const source = import.meta.url.endsWith('.ts');
@@ -15,6 +19,32 @@ export async function connectCatalogClient({ dbPath }: { dbPath?: string } = {})
     env: dbPath ? { DB_PATH: dbPath === ':memory:' ? dbPath : resolve(dbPath) }
       : process.env.DB_PATH ? { DB_PATH: process.env.DB_PATH } : undefined,
   });
+  return connectTransport(transport);
+}
+
+export async function connectInMemoryCatalogClient(db: Database, now?: () => Date) {
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const server = createMcpServer(db, now);
+  await server.connect(serverTransport);
+  try {
+    const client = await connectTransport(clientTransport);
+    return {
+      ...client,
+      async close() {
+        try {
+          await client.close();
+        } finally {
+          await server.close();
+        }
+      },
+    };
+  } catch (error) {
+    await server.close();
+    throw error;
+  }
+}
+
+async function connectTransport(transport: Transport) {
   const client = new Client({ name: 'ipove-catalog-client', version: '1.0.0' });
   try {
     await client.connect(transport);

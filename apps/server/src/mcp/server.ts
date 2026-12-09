@@ -46,13 +46,13 @@ function defineTool<Input extends z.ZodObject, Output extends z.ZodObject>(
   };
 }
 
-export function createMcpServer(db: Database): Server {
+export function createMcpServer(db: Database, now = () => new Date()): Server {
   const server = new Server({ name: 'ipove-catalog', version: '1.0.0' }, { capabilities: { tools: {} } });
   const catalog = createCatalog(db);
   const log = createAuditLogger(db);
   const tools = [
     defineTool(searchProducts, ({ requirements }) => {
-      const result = catalog.search(requirements);
+      const result = catalog.search(requirements, now());
       return {
         best: rankedItem(result.best), alternative: rankedItem(result.alternative),
         bestNonCheckout: rankedItem(result.bestNonCheckout), rejected: result.rejected,
@@ -62,7 +62,7 @@ export function createMcpServer(db: Database): Server {
       offers: catalog.getOffers(productId, city).map(catalogItem),
     }), true),
     defineTool(getCheckoutQuote, ({ offerId, qty, city }) =>
-      createQuote(db, offerId, qty, city, new Date(), { checkoutOnly: true }), false),
+      createQuote(db, offerId, qty, city, now(), { checkoutOnly: true }), false),
   ];
   server.setRequestHandler('tools/list', () => ({ tools: tools.map(tool => tool.definition) }));
   server.setRequestHandler('tools/call', ({ params }) => {

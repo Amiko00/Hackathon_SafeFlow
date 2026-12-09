@@ -149,6 +149,10 @@ const migrations = [
   ALTER TABLE saved_cards ADD COLUMN enrollment_sequence INTEGER NOT NULL DEFAULT 0;
   CREATE INDEX orders_provider_lookup ON orders(simulated, pay_id);
   `,
+  `
+  ALTER TABLE sessions ADD COLUMN chat_clarification_asked INTEGER NOT NULL DEFAULT 0
+    CHECK (chat_clarification_asked IN (0, 1));
+  `,
 ];
 
 export function migrate(db: Database): void {

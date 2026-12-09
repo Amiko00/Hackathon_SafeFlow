@@ -7,8 +7,13 @@ import { SimulatorAdapter } from './payments/SimulatorAdapter.js';
 import type { PaymentAdapter } from './payments/PaymentAdapter.js';
 import { ApiError } from './routes/errors.js';
 import { purchaseRoutes } from './routes/purchases.js';
+import { chatRoute } from './routes/chat.js';
+import type { ShoppingAgent } from './agent/agent.js';
 
-type AppOptions = { db?: Database; demoToken?: string; simulator?: SimulatorAdapter; tbc?: PaymentAdapter; now?: () => Date };
+type AppOptions = {
+  db?: Database; demoToken?: string; simulator?: SimulatorAdapter; tbc?: PaymentAdapter;
+  now?: () => Date; agent?: ShoppingAgent;
+};
 const digest = (value: string) => createHash('sha256').update(value).digest();
 
 export function createApp(paymentMode: 'sim' | 'tbc', options: AppOptions = {}) {
@@ -29,6 +34,7 @@ export function createApp(paymentMode: 'sim' | 'tbc', options: AppOptions = {}) 
     }
     next();
   });
+  app.post('/api/chat', express.json(), chatRoute(options.agent));
   const simulator = paymentMode === 'sim' ? options.simulator ?? new SimulatorAdapter() : undefined;
   const adapter = simulator ?? (paymentMode === 'tbc' ? options.tbc : undefined);
   if (adapter && options.db) {
