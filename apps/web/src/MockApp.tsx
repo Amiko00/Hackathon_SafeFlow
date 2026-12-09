@@ -1,0 +1,288 @@
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent, MouseEvent } from 'react';
+import type { Order, Requirements } from '@ipove/shared';
+import type { Approval, AuditEntry, ChatReply, ShoppingApi } from './api/contracts';
+import { ApprovalCard, OfferCard, OrderCard, Simulation } from './components/Checkout';
+import { attributeNames, categoryNames, money } from './labels';
+import { Admin } from './pages/Admin';
+import { History } from './pages/History';
+
+const examples = [
+  { icon: '♫', label: 'ყურსასმენები', message: 'მინდა შავი ყურსასმენების ყიდვა თბილისში 150 ₾-მდე. სასურველია სწრაფი მიწოდება.' },
+  { icon: '◇', label: 'ბლენდერი', message: 'მინდა ბლენდერის ყიდვა ბათუმში 120 ₾-მდე.' },
+  { icon: '✦', label: 'სახის კრემი', message: 'მინდა სახის კრემის ყიდვა ქუთაისში 60 ₾-მდე.' },
+];
+
+type Message = { id: number; role: 'user' | 'assistant'; text: string };
+type Page = '/' | '/history' | '/admin';
+type View = { kind: 'approval'; approval: Approval } | { kind: 'order'; order: Order };
+
+function currentPage(): Page {
+  const path = window.location.pathname;
+  return path === '/admin' || path === '/history' ? path : '/';
+}
+
+const tokenKey = 'ipove.demoToken';
+
+function TokenDialog({ onClose }: { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [token, setToken] = useState(() => sessionStorage.getItem(tokenKey) ?? '');
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return (
+    <dialog ref={dialog} className="panel token-dialog" aria-labelledby="token-heading" onClose={onClose}>
+      <h2 id="token-heading">დემო ტოკენი</h2>
+      <form onSubmit={event => {
+        event.preventDefault();
+        if (token.trim()) sessionStorage.setItem(tokenKey, token.trim());
+        else sessionStorage.removeItem(tokenKey);
+        dialog.current?.close();
+      }}>
+        <label className="field">ტოკენი
+          <input type="password" autoComplete="off" value={token} onChange={event => setToken(event.target.value)} />
+        </label>
+        <div className="action-row">
+          <button className="button button-primary" type="submit">შენახვა</button>
+          <button className="button button-secondary" type="button" onClick={() => dialog.current?.close()}>დახურვა</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+function RequirementChips({ requirements }: { requirements: Requirements }) {
+  const required = [
+    requirements.category && categoryNames[requirements.category],
+    requirements.city, `${requirements.qty} ერთეული`,
+    requirements.maxTotal !== null && `${money(requirements.maxTotal)}-მდე`,
+    ...Object.entries(requirements.must).map(([key, value]) => `${attributeNames[key] ?? key} · ${value}`),
+  ].filter((value): value is string => typeof value === 'string');
+  const preferred = Object.values(requirements.prefer);
+  return (
+    <div className="requirements">
+      <h3>შენი მოთხოვნები</h3>
+      <div><strong>სავალდებულო</strong><ul>{required.map(text => <li className="chip" key={text}>{text}</li>)}</ul></div>
+      {preferred.length > 0 && <div><strong>სასურველი</strong>
+        <ul>{preferred.map(text => <li className="chip preferred" key={text}>{text}</li>)}</ul></div>}
+    </div>
+  );
+}
+
+export function MockApp({ api }: { api: ShoppingApi }) {
+  const [page, setPage] = useState(currentPage);
+  const [editingToken, setEditingToken] = useState(false);
+  const [message, setMessage] = useState('');
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [result, setResult] = useState<Extract<ChatReply, { kind: 'results' }> | null>(null);
+  const [view, setView] = useState<View | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [events, setEvents] = useState<AuditEntry[] | null>(null);
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const activity = useRef<HTMLDivElement>(null);
+  const checkout = useRef<HTMLDivElement>(null);
+  const messageId = useRef(0);
+  const requestInFlight = useRef(false);
+
+  useEffect(() => {
+    function syncPage() { setPage(currentPage()); }
+    window.addEventListener('popstate', syncPage);
+    return () => window.removeEventListener('popstate', syncPage);
+  }, []);
+
+  useEffect(() => {
+    let current = true;
+    api.cardStatus().then(value => { if (current) setSaved(value); })
+      .catch(() => { if (current) setError('ბარათის სტატუსი ვერ ჩაიტვირთა.'); });
+    return () => { current = false; };
+  }, [api]);
+
+  useEffect(() => {
+    if (page !== '/history') return;
+    let current = true;
+    api.history().then(value => { if (current) setEvents(value); })
+      .catch(() => { if (current) setError('ისტორია ვერ ჩაიტვირთა.'); });
+    return () => { current = false; };
+  }, [api, page]);
+
+  function navigate(next: Page) {
+    if (next !== page) {
+      window.history.pushState({}, '', next);
+      setPage(next);
+      window.scrollTo(0, 0);
+    }
+  }
+
+  function follow(event: MouseEvent<HTMLAnchorElement>, next: Page) {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    navigate(next);
+  }
+
+  function reveal(ref: typeof checkout) {
+    requestAnimationFrame(() => ref.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  }
+
+  async function work(label: string, run: () => Promise<void>) {
+    if (requestInFlight.current) return;
+    requestInFlight.current = true;
+    setBusy(label);
+    setError('');
+    try {
+      await run();
+    } catch (issue) {
+      setError(issue instanceof Error ? issue.message : 'მოქმედება ვერ შესრულდა. სცადე ხელახლა.');
+      if (page === '/') reveal(activity);
+    } finally {
+      requestInFlight.current = false;
+      setBusy(null);
+    }
+  }
+
+  function addMessage(role: Message['role'], text: string) {
+    const item = { id: messageId.current++, role, text };
+    setMessages(current => [...current, item]);
+  }
+
+  function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const text = message.trim();
+    if (!text) return;
+    void work('შეთავაზებებს ვეძებ…', async () => {
+      setMessage('');
+      setResult(null);
+      setView(null);
+      addMessage('user', text);
+      const reply = await api.chat(text);
+      addMessage('assistant', reply.message);
+      if (reply.kind === 'results') setResult(reply);
+      reveal(activity);
+    });
+  }
+
+  function select(offerId: string, requirements: Requirements) {
+    void work('პირობები იტვირთება…', async () => {
+      setView({ kind: 'approval', approval: await api.prepareApproval(offerId, requirements) });
+      reveal(checkout);
+    });
+  }
+
+  function openOrder(id: string) {
+    void work('შეკვეთა იტვირთება…', async () => {
+      setView({ kind: 'order', order: await api.order(id) });
+      navigate('/');
+      reveal(checkout);
+    });
+  }
+
+  return (
+    <>
+      <a className="skip-link" href="#main">შინაარსზე გადასვლა</a>
+      <header className="topbar">
+        <div className="shell header-row">
+          <a className="brand" href="/" onClick={event => follow(event, '/')}>
+            <span className="brand-icon" aria-hidden="true">✦</span><span>იპოვე<span className="brand-dot">.</span></span>
+          </a>
+          <nav aria-label="მთავარი ნავიგაცია">
+            <a href="/" className={page === '/' ? 'active' : ''} aria-current={page === '/' ? 'page' : undefined}
+              onClick={event => follow(event, '/')}>ძიება</a>
+            <a href="/history" className={page === '/history' ? 'active' : ''} aria-current={page === '/history' ? 'page' : undefined}
+              onClick={event => follow(event, '/history')}>ისტორია</a>
+          </nav>
+          <Simulation />
+        </div>
+      </header>
+      <main id="main" className="shell main-shell">
+        {page === '/' && <>
+          <section className="hero" aria-labelledby="hero-title">
+            <div className="hero-copy">
+              <span className="hero-mark" aria-hidden="true">✦</span>
+              <h1 id="hero-title">იპოვე ის,<br /><em>რაც გჭირდება.</em></h1>
+              <p>მითხარი, რას ეძებ. შევადარებ შეთავაზებებს და შეძენის პირობებს გაჩვენებ.</p>
+            </div>
+            <div className="hero-image"><img src="/images/headphones.webp" alt="" /></div>
+          </section>
+          <div className="workspace">
+            <div className="search-column">
+              <section className="panel composer" aria-labelledby="composer-title">
+                <h2 id="composer-title">რას ეძებ?</h2>
+                <form onSubmit={send}>
+                  <label className="sr-only" htmlFor="request">შენი მოთხოვნა</label>
+                  <div className="composer-field">
+                    <textarea id="request" rows={2} required value={message} onChange={event => setMessage(event.target.value)}
+                      placeholder="მაგალითად, შავი ყურსასმენები თბილისში 150 ₾-მდე…" />
+                    <button type="submit" className="button button-primary" disabled={busy !== null || !message.trim()}>
+                      ძიება <span aria-hidden="true">↗</span>
+                    </button>
+                  </div>
+                </form>
+                <div className="examples" aria-label="ძიების მაგალითები">
+                  {examples.map(example => <button className="pill" key={example.label} type="button" disabled={busy !== null}
+                    onClick={() => { setMessage(example.message); document.getElementById('request')?.focus(); }}>
+                    <span aria-hidden="true">{example.icon}</span>{example.label}
+                  </button>)}
+                </div>
+              </section>
+              <div ref={activity} className="activity">
+                {busy && <p className="feedback" role="status">{busy}</p>}
+                {error && <p className="feedback error" role="alert">{error}</p>}
+                {messages.length > 0 && <section className="conversation" role="log" aria-label="საუბარი">
+                  {messages.map(item => <p key={item.id} className={`message ${item.role}`}>
+                    {item.role === 'assistant' && <span className="message-mark" aria-hidden="true">✦</span>}
+                    <span>{item.text}</span>
+                  </p>)}
+                </section>}
+                {result && <>
+                  <RequirementChips requirements={result.requirements} />
+                  {result.offers.length > 0 && <section className="results" aria-labelledby="results-heading">
+                    <h2 id="results-heading">შეთავაზებები</h2>
+                    {result.offers.map((choice, index) => <OfferCard key={choice.offer.id} choice={choice} featured={index === 0}
+                      busy={busy !== null} onSelect={() => select(choice.offer.id, result.requirements)} />)}
+                  </section>}
+                </>}
+                <div ref={checkout} className="checkout-anchor">
+                  {view?.kind === 'approval' && <ApprovalCard approval={view.approval} busy={busy !== null}
+                    onConfirm={() => { void work('შეკვეთა მუშავდება…', async () => {
+                      setView({ kind: 'order', order: await api.confirm(view.approval.mandate.id) });
+                      reveal(checkout);
+                    }); }}
+                    onCancel={() => { void work('თანხმობა უქმდება…', async () => {
+                      await api.cancel(view.approval.mandate.id);
+                      setView(null);
+                      addMessage('assistant', 'შესყიდვა გაუქმდა.');
+                      reveal(activity);
+                    }); }} />}
+                  {view?.kind === 'order' && <OrderCard order={view.order} busy={busy !== null}
+                    onRefresh={() => { void work('სტატუსი ახლდება…', async () => {
+                      setView({ kind: 'order', order: await api.order(view.order.id) });
+                    }); }} />}
+                </div>
+              </div>
+            </div>
+            <aside className="panel side-panel" aria-labelledby="wallet-title">
+              <span className="wallet-icon" aria-hidden="true"><i /></span>
+              <h2 id="wallet-title">გადახდები</h2>
+              <p>გადახდები სიმულირებულია. თანხა არ ჩამოიჭრება.</p>
+              <button type="button" className="button button-secondary" disabled={busy !== null || saved !== false}
+                onClick={() => { void work('სატესტო ბარათი ინახება…', async () => {
+                  await api.enrollCard();
+                  setSaved(await api.cardStatus());
+                }); }}>
+                {saved === null ? 'ბარათის სტატუსი იტვირთება…' : saved ? '✓ სატესტო ბარათი შენახულია' : 'სატესტო ბარათის შენახვა'}
+              </button>
+              <a className="text-link" href="/history" onClick={event => follow(event, '/history')}>აქტივობის ისტორია <span aria-hidden="true">↗</span></a>
+            </aside>
+          </div>
+        </>}
+        {page === '/history' && <>
+          {busy && <p className="feedback" role="status">{busy}</p>}
+          {error && <p className="feedback error" role="alert">{error}</p>}
+          <History events={events} onOrder={openOrder} />
+        </>}
+        {page === '/admin' && <Admin api={api} />}
+        <footer><span>იპოვე<span className="brand-dot">.</span></span>
+          <button type="button" className="text-button" onClick={() => setEditingToken(true)}>დემო ტოკენი</button></footer>
+      </main>
+      {editingToken && <TokenDialog onClose={() => setEditingToken(false)} />}
+    </>
+  );
+}

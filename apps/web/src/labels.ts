@@ -1,0 +1,19 @@
+import type { OrderStatus, Product } from '@ipove/shared';
+
+const gel = new Intl.NumberFormat('ka-GE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const date = new Intl.DateTimeFormat('ka-GE', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tbilisi',
+});
+
+export const money = (tetri: number) => `${gel.format(tetri / 100)} ₾`;
+export const timestamp = (value: string) => date.format(new Date(value));
+export const storeName = (storeId: string) => storeId === 'store-demo' ? 'დემო მაღაზია' : 'მაღაზია B';
+export const categoryNames: Record<Product['category'], string> = {
+  headphones: 'ყურსასმენები', kitchen: 'სამზარეულო', cosmetics: 'კოსმეტიკა',
+};
+export const statusNames: Record<OrderStatus, string> = {
+  created: 'შეკვეთა შექმნილია', pending: 'გადახდა მუშავდება', needs_action: 'საჭიროა დამატებითი მოქმედება',
+  paid: 'გადახდილია', failed: 'გადახდა ვერ შესრულდა', unknown: 'გადახდის შედეგი უცნობია',
+  refund_pending: 'დაბრუნება მუშავდება', partially_refunded: 'თანხა ნაწილობრივ დაბრუნდა', refunded: 'თანხა დაბრუნდა',
+};
+export const attributeNames: Record<string, string> = { color: 'ფერი', volume: 'მოცულობა' };

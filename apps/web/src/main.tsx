@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { createMockApi } from './api/mock';
+import { MockApp } from './MockApp';
 import './style.css';
 
-function App() {
+function Health() {
   const [status, setStatus] = useState('კავშირი მოწმდება…');
   useEffect(() => {
     async function checkHealth() {
@@ -14,7 +16,8 @@ function App() {
     }
     checkHealth().catch(() => setStatus('სერვერთან კავშირი ვერ დამყარდა.'));
   }, []);
-  return <main><h1>იპოვე</h1><p role="status">{status}</p></main>;
+  return <main className="shell main-shell"><h1>იპოვე</h1><p role="status">{status}</p></main>;
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+const mockMode = import.meta.env.VITE_MOCK === '1';
+createRoot(document.getElementById('root')!).render(mockMode ? <MockApp api={createMockApi()} /> : <Health />);
