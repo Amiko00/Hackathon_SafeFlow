@@ -89,13 +89,16 @@ describe('T3 purchase API', () => {
     expect(db.prepare('SELECT count(*) FROM payment_attempts').pluck().get()).toBe(1);
     const order = await request(app).get(`/api/orders/${[...ids][0]}`).set('x-demo-token', token).expect(200);
     expect(order.body).toMatchObject({ status: 'paid', amount: quote.total, simulated: true });
+    expect(order.body.quoteId).not.toBe(quote.id);
+    expect(db.prepare('SELECT hash FROM quotes WHERE id = ?').pluck().get(quote.id)).toBe(quote.hash);
     expect(mandateStatus(mandate.id)).toBe('used');
   });
 
-  it('blocks an old quote after an admin price or delivery fee change and permits a fresh quote', async () => {
+  it('requires a fresh approval after an admin price or delivery fee change without an alternative', async () => {
     const spy = vi.spyOn(simulator, 'charge');
     const quote = await quoteOffer();
     const mandate = await authorize(quote);
+    await post('/api/admin/offers/store-demo:01-reserve', { stock: 0 }).expect(200);
     await post(`/api/admin/offers/${offerId}`, { price: quote.unitPrice + 100, deliveryFee: 500, city: 'თბილისი' }).expect(200);
     const blocked = await buy(mandate, quote).expect(409);
     expect(blocked.body.reasons).toContain('PRICE_CHANGED');
@@ -104,7 +107,10 @@ describe('T3 purchase API', () => {
     const current = await quoteOffer();
     expect(current.delivery).toBe(500);
     expect(current.unitPrice).toBe(quote.unitPrice + 100);
-    expect((await buy(mandate, current).expect(201)).body.status).toBe('paid');
+    await buy(mandate, current).expect(409);
+    expect(spy).not.toHaveBeenCalled();
+    const fresh = await authorize(current);
+    expect((await buy(fresh, current).expect(201)).body.status).toBe('paid');
   });
 
   it('keeps a timeout unknown and never charges again on purchase or refresh', async () => {
@@ -167,14 +173,16 @@ describe('T3 purchase API', () => {
     db.prepare('INSERT INTO sessions (id, requirements, created_at) VALUES (?, ?, ?)').run(
       'session-1', JSON.stringify({
         category: 'headphones', query: 'Aurex', city: 'Tbilisi', qty: 1, maxTotal: null,
-        deadline: null, must: { Brand: 'Aurex', Color: 'black' }, prefer: {},
+        deadline: null, must: { Brand: 'Aurex', Model: 'Echo', Color: 'black' }, prefer: {},
       }), start.toISOString(),
     );
     const quote = await quoteOffer();
     const mandate = await authorize(quote, { scope: 'requirements' });
-    expect(mandate.productRules).toEqual({ category: 'headphones', brand: 'Aurex', attrs: { color: 'black' } });
-    const differentVariant = await quoteOffer('store-demo:03');
-    await buy(mandate, differentVariant).expect(201);
+    expect(mandate.productRules).toEqual({ category: 'headphones', brand: 'Aurex', model: 'Echo', attrs: { color: 'black' } });
+    await post('/api/admin/offers/store-demo:01', { stock: 0 }).expect(200);
+    await post('/api/admin/offers/store-demo:01-reserve', { stock: 0 }).expect(200);
+    const response = await buy(mandate, quote).expect(201);
+    expect(response.body.replacement.offerId).toBe('store-demo:03');
   });
 
   type GuardCase = [string, (state: { mandate: Mandate; quote: Quote; entry: CatalogEntry }) => void];

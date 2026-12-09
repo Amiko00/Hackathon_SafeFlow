@@ -1,9 +1,47 @@
-import type { Order, Product, QuotePreview } from '@ipove/shared';
+import type { Order, Product, PurchaseBlocked, QuotePreview } from '@ipove/shared';
 import type { OfferChoice } from '../api/contracts';
 import { attributeNames, categoryNames, money, statusNames, storeName, timestamp } from '../labels';
 
 export function Simulation() {
   return <span className="simulation"><span aria-hidden="true" />სიმულაცია</span>;
+}
+
+const guardReasons: Record<string, string> = {
+  MANDATE_NOT_ACTIVE: 'თანხმობა აქტიური აღარ არის.',
+  MANDATE_EXPIRED: 'თანხმობის ვადა ამოიწურა.',
+  QUOTE_EXPIRED: 'შეთავაზების ფასის მოქმედების ვადა ამოიწურა.',
+  QUOTE_HASH_MISMATCH: 'შეთავაზების პირობები ვერ დადასტურდა.',
+  STORE_NOT_ALLOWED: 'მაღაზია თანხმობაში მითითებული არ არის.',
+  CHECKOUT_UNSUPPORTED: 'ამ შეთავაზების შეძენა მიუწვდომელია.',
+  PRODUCT_MISMATCH: 'პროდუქტი შეთანხმებულ პირობებს აღარ ემთხვევა.',
+  QTY_MISMATCH: 'რაოდენობა შეთანხმებულ პირობებს აღარ ემთხვევა.',
+  OUT_OF_STOCK: 'მოთხოვნილი რაოდენობა მარაგში აღარ არის.',
+  STOCK_UNKNOWN: 'მარაგი დაუდასტურებელია.',
+  PRICE_CHANGED: 'ფასი ან მიწოდების ღირებულება შეიცვალა.',
+  OVER_LIMIT: 'ჯამური ღირებულება თანხმობის ზღვარს აჭარბებს.',
+  CITY_MISMATCH: 'მიწოდების ქალაქი შეიცვალა.',
+  DELIVERY_UNVERIFIED: 'მიწოდება დაუდასტურებელია.',
+  TOO_LATE: 'შეთანხმებულ ვადაში მიწოდება ვერ დადასტურდა.',
+};
+
+export function PurchaseBlockedCard({ blocked, onStartAgain }: { blocked: PurchaseBlocked; onStartAgain: () => void }) {
+  return (
+    <section className="panel checkout" aria-labelledby="blocked-heading">
+      <div className="section-top"><h2 id="blocked-heading">ახალი თანხმობაა საჭირო</h2>
+        {blocked.simulated && <Simulation />}</div>
+      <ul className="checkout-reasons">
+        {blocked.reasons.map(reason => <li key={reason}>{guardReasons[reason] ?? 'შეთავაზება თანხმობის პირობებს აღარ ემთხვევა.'}</li>)}
+      </ul>
+      {blocked.currentTotal !== null && blocked.currentTotal !== blocked.approvedTotal && (
+        <dl className="checkout-facts">
+          <div><dt>დადასტურებული ჯამი</dt><dd>{money(blocked.approvedTotal)}</dd></div>
+          <div><dt>მიმდინარე ჯამი</dt><dd>{money(blocked.currentTotal)}</dd></div>
+        </dl>
+      )}
+      <p className="checkout-note">თანხა არ ჩამოჭრილა. განაახლე ძიება და გადაამოწმე ახალი პირობები.</p>
+      <button className="button button-primary" type="button" onClick={onStartAgain}>მოთხოვნის განახლება</button>
+    </section>
+  );
 }
 
 export function OfferCard({ choice, featured, busy, onSelect }: {
@@ -76,12 +114,29 @@ export function ApprovalCard({ preview, simulated, busy, onConfirm, onCancel }: 
 export function OrderCard({ order, busy, polling, onRefresh }: {
   order: Order; busy: boolean; polling: boolean; onRefresh: () => void;
 }) {
+  const statusNote = {
+    failed: 'ახალი შესყიდვისთვის განაახლე ძიება და დაადასტურე პირობები.',
+    needs_action: order.simulated
+      ? 'სიმულირებული გადახდა დამატებით მოქმედებას ელოდება.'
+      : 'გადაამოწმე ბანკის მიერ მოთხოვნილი მოქმედება, შემდეგ განაახლე სტატუსი.',
+    pending: 'გადახდის დადასტურებას ველოდებით.',
+    unknown: 'თანხა შესაძლოა ჩამოჭრილი იყოს. გადაამოწმე ამავე შეკვეთის სტატუსი.',
+  } as Partial<Record<Order['status'], string>>;
   return (
     <section className="panel checkout order-card" aria-labelledby="order-heading">
       <div className="section-top"><h2 id="order-heading">შეკვეთის სტატუსი</h2>{order.simulated && <Simulation />}</div>
       <p className={`order-state ${order.status === 'paid' ? 'complete' : ''}`} role="status">
         <span aria-hidden="true">{order.status === 'paid' ? '✓' : '•'}</span> {statusNames[order.status]}
       </p>
+      {order.replacement && (
+        <div className="checkout-note">
+          <p>შერჩეულია ალტერნატიული შეთავაზება თანხმობის ფარგლებში · {storeName(order.replacement.storeId)}</p>
+          <ul className="checkout-reasons">
+            {order.replacement.reasons.map(reason => <li key={reason}>{guardReasons[reason] ?? reason}</li>)}
+          </ul>
+        </div>
+      )}
+      {statusNote[order.status] && <p className="checkout-note">{statusNote[order.status]}</p>}
       <div className="checkout-total"><span>შეკვეთის თანხა</span><strong>{money(order.amount)}</strong></div>
       {order.refunded > 0 && <p>დაბრუნებული თანხა {money(order.refunded)}</p>}
       {polling ? <p className="muted small">სტატუსი ავტომატურად მოწმდება…</p>

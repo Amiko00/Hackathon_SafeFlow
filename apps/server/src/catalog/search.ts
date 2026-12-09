@@ -15,7 +15,7 @@ function compareRank(a: RankedOffer, b: RankedOffer): number {
     || compareEta(a.delivery, b.delivery);
 }
 
-export function rankCatalog(entries: readonly CatalogEntry[], requirements: Requirements, now = new Date()) {
+export function rankOfferCandidates(entries: readonly CatalogEntry[], requirements: Requirements, now: Date) {
   const rejected: { offerId: string; reasons: string[] }[] = [];
   const ranked: RankedOffer[] = [];
   const { category, qty, city, deadline, maxTotal } = requirements;
@@ -53,6 +53,11 @@ export function rankCatalog(entries: readonly CatalogEntry[], requirements: Requ
 
   ranked.sort((a, b) => compareRank(a, b) || compareText(a.offer.id, b.offer.id));
   rejected.sort((a, b) => compareText(a.offerId, b.offerId));
+  return { ranked, rejected };
+}
+
+export function rankCatalog(entries: readonly CatalogEntry[], requirements: Requirements, now = new Date()) {
+  const { ranked, rejected } = rankOfferCandidates(entries, requirements, now);
   const checkout = ranked.filter(item => item.offer.canCheckout);
   const best = checkout[0] ?? ranked[0] ?? null;
   const otherStoreBest = ranked.find(item => !item.offer.canCheckout);

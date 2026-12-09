@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, MouseEvent } from 'react';
-import type { Order, QuotePreview, Requirements } from '@ipove/shared';
+import { requestedPurchase } from '@ipove/shared';
+import type { Order, PurchaseBlocked, QuotePreview, Requirements } from '@ipove/shared';
 import type { AuditEntry, OfferChoice, PaymentMode, SearchReply, ShoppingApi } from './api/contracts';
 import { demoTokenKey, ShoppingApiError } from './api/http';
 import { canPoll, pollOrder } from './api/order-polling';
-import { ApprovalCard, OfferCard, OrderCard, Simulation } from './components/Checkout';
+import { ApprovalCard, OfferCard, OrderCard, PurchaseBlockedCard, Simulation } from './components/Checkout';
 import { attributeNames, categoryNames, money } from './labels';
 import { Admin } from './pages/Admin';
 import { History } from './pages/History';
@@ -17,7 +18,8 @@ const examples = [
 
 type Message = { id: number; role: 'user' | 'assistant'; text: string };
 type Page = '/' | '/history' | '/admin';
-type View = { kind: 'quote'; preview: QuotePreview } | { kind: 'order'; order: Order };
+type View = { kind: 'quote'; preview: QuotePreview } | { kind: 'order'; order: Order }
+  | { kind: 'blocked'; blocked: PurchaseBlocked };
 
 function currentPage(): Page {
   const path = window.location.pathname;
@@ -226,6 +228,14 @@ export function App({ api, mock }: { api: ShoppingApi; mock: boolean }) {
     });
   }
 
+  function startAgain() {
+    const original = [...messages].reverse().find(item => item.role === 'user' && requestedPurchase(item.text));
+    setMessage(original?.text ?? '');
+    setResult(null);
+    setView(null);
+    document.getElementById('request')?.focus();
+  }
+
   return (
     <>
       <a className="skip-link" href="#main">შინაარსზე გადასვლა</a>
@@ -295,7 +305,8 @@ export function App({ api, mock }: { api: ShoppingApi; mock: boolean }) {
                   {view?.kind === 'quote' && <ApprovalCard preview={view.preview} simulated={simulated} busy={busy !== null}
                     onConfirm={() => { void work('შეკვეთა მუშავდება…', async () => {
                       if (!view.preview.terms || !result?.purchaseRequested) return;
-                      setView({ kind: 'order', order: await api.confirm(view.preview.quote.id) });
+                      const outcome = await api.confirm(view.preview.quote.id);
+                      setView('blocked' in outcome ? { kind: 'blocked', blocked: outcome } : { kind: 'order', order: outcome });
                       reveal(checkout);
                     }); }}
                     onCancel={() => { void work('თანხმობა უქმდება…', async () => {
@@ -308,6 +319,7 @@ export function App({ api, mock }: { api: ShoppingApi; mock: boolean }) {
                     onRefresh={() => { void work('სტატუსი ახლდება…', async () => {
                       setView({ kind: 'order', order: await api.refreshOrder(view.order.id) });
                     }); }} />}
+                  {view?.kind === 'blocked' && <PurchaseBlockedCard blocked={view.blocked} onStartAgain={startAgain} />}
                 </div>
               </div>
             </div>

@@ -176,9 +176,19 @@ export function createMockApi(): ShoppingApi {
       }
       const { quote } = draft.preview;
       const live = getOffer(quote.offerId);
-      if (live.price !== quote.unitPrice || findDelivery(live, quote.city)?.fee !== quote.delivery
-        || live.stock === null || live.stock < quote.qty || !live.canCheckout) {
-        throw new Error('შეთავაზება შეიცვალა. განაახლე ძიება და გადაამოწმე პირობები.');
+      const delivery = findDelivery(live, quote.city);
+      const reasons = [];
+      if (live.price !== quote.unitPrice || (delivery && delivery.fee !== quote.delivery)) reasons.push('PRICE_CHANGED');
+      if (live.stock === null) reasons.push('STOCK_UNKNOWN');
+      else if (live.stock < quote.qty) reasons.push('OUT_OF_STOCK');
+      if (!live.canCheckout) reasons.push('CHECKOUT_UNSUPPORTED');
+      if (!delivery?.verified) reasons.push('DELIVERY_UNVERIFIED');
+      if (reasons.length) {
+        const current = delivery ? live.price * quote.qty + delivery.fee : null;
+        return {
+          blocked: true, simulated: true, requiresApproval: true, reasons, approvedTotal: quote.total,
+          currentTotal: Number.isSafeInteger(current) ? current : null,
+        };
       }
       const order: Order = {
         id: crypto.randomUUID(), mandateId: draft.mandateId, quoteId: quote.id, status: outcomeStatus[state.outcome],

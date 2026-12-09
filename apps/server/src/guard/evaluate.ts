@@ -4,7 +4,7 @@ import { cityKey, meetsDeadline } from '../catalog/delivery.js';
 import { normalize } from '../catalog/matching.js';
 import { hashQuote } from '../quotes/quotes.js';
 
-type AuthorizedMandate = Mandate & { exactProductId?: string };
+export type AuthorizedMandate = Mandate & { exactProductId?: string };
 
 export function matchesRules(rules: Mandate['productRules'], product: CatalogEntry['product']): boolean {
   const attrs = new Map(Object.entries(product.attrs).map(([key, value]) => [normalize(key), normalize(value)]));

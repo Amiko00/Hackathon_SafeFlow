@@ -102,6 +102,22 @@ export const orderStatusSchema = z.enum([
 export const approvalTermsSchema = mandateSchema.omit({ id: true, userId: true, status: true });
 export const quotePreviewSchema = z.object({ quote: quoteSchema, terms: approvalTermsSchema.nullable() });
 
+export const purchaseBlockedSchema = z.object({
+  blocked: z.literal(true),
+  simulated: z.boolean(),
+  requiresApproval: z.literal(true),
+  reasons: z.array(z.string()).min(1),
+  approvedTotal: moneySchema,
+  currentTotal: moneySchema.nullable(),
+});
+
+export const purchaseReplacementSchema = z.object({
+  originalOfferId: z.string(),
+  offerId: z.string(),
+  storeId: z.string(),
+  reasons: z.array(z.string()).min(1),
+});
+
 export const orderSchema = z.object({
   id: z.string(),
   mandateId: z.string(),
@@ -112,4 +128,5 @@ export const orderSchema = z.object({
   refunded: moneySchema,
   simulated: z.boolean(),
   createdAt: z.string(),
+  replacement: purchaseReplacementSchema.optional(),
 });

@@ -1,4 +1,4 @@
-import type { Delivery, Offer, Order, Product, QuotePreview, Requirements } from '@ipove/shared';
+import type { Delivery, Offer, Order, Product, PurchaseBlocked, QuotePreview, Requirements } from '@ipove/shared';
 
 export type OfferChoice = { offer: Offer; product: Product; delivery: Delivery; total: number; reason: string };
 export type ChatReply =
@@ -26,7 +26,7 @@ export interface ShoppingApi {
   paymentMode(): Promise<PaymentMode>;
   chat(message: string): Promise<ChatReply>;
   prepareQuote(choice: OfferChoice, results: SearchReply): Promise<QuotePreview>;
-  confirm(quoteId: string): Promise<Order>;
+  confirm(quoteId: string): Promise<Order | PurchaseBlocked>;
   cancel(quoteId: string): Promise<void>;
   order(id: string): Promise<Order>;
   refreshOrder(id: string, signal?: AbortSignal): Promise<Order>;

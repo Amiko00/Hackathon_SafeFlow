@@ -21,12 +21,14 @@ export function readMandate(db: Database, id: string) {
   const row = db.prepare(`
     SELECT m.id, m.user_id AS userId, m.product_rules AS productRules, m.stores,
       m.qty, m.max_total AS maxTotal, m.currency, m.city, m.deadline, m.expires_at AS expiresAt,
-      m.status, CASE WHEN m.scope = 'exact' THEN q.product_id END AS exactProductId
+      m.status, q.id AS approvedQuoteId, CASE WHEN m.scope = 'exact' THEN q.product_id END AS exactProductId
     FROM mandates m JOIN quotes q ON q.id = m.quote_id WHERE m.id = ?
-  `).get(id) as { productRules: string; stores: string; exactProductId: string | null } | undefined;
+  `).get(id) as {
+    productRules: string; stores: string; approvedQuoteId: string; exactProductId: string | null;
+  } | undefined;
   if (!row) throw new ApiError(404, 'MANDATE_NOT_FOUND', 'თანხმობა ვერ მოიძებნა.');
   const mandate = mandateSchema.parse({ ...row, productRules: JSON.parse(row.productRules), stores: JSON.parse(row.stores) });
-  return { mandate, exactProductId: row.exactProductId ?? undefined };
+  return { mandate, approvedQuoteId: row.approvedQuoteId, exactProductId: row.exactProductId ?? undefined };
 }
 
 export function createMandate(db: Database, input: MandateInput, now: Date): Mandate {

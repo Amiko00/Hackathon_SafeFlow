@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import type { Database } from 'better-sqlite3';
 import { z } from 'zod';
-import { moneySchema } from '@ipove/shared';
+import { moneySchema, purchaseBlockedSchema } from '@ipove/shared';
 import { cityKey } from '../catalog/delivery.js';
 import { readCatalog } from '../catalog/repository.js';
 import { approveChatQuote, createMandate, revokeMandate } from '../orders/mandates.js';
@@ -71,7 +71,7 @@ export function purchaseRoutes(db: Database, adapter: PaymentAdapter, now: () =>
     const { mandateId, quoteId } = purchaseInput.parse(req.body);
     const result = await orders.purchase(mandateId, quoteId);
     if (result.kind === 'blocked') {
-      res.status(409).json({ blocked: true, reasons: result.reasons, simulated });
+      res.status(409).json(purchaseBlockedSchema.parse({ ...result, blocked: true, requiresApproval: true, simulated }));
       return;
     }
     res.status(result.kind === 'existing' ? 200 : 201).json(result.order);

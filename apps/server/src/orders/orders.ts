@@ -4,18 +4,20 @@ import { orderSchema } from '@ipove/shared';
 import type { Order } from '@ipove/shared';
 import { createAuditLogger } from '../audit/log.js';
 import { readCatalog } from '../catalog/repository.js';
-import { evaluate } from '../guard/evaluate.js';
 import type { PaymentAdapter, PaymentStatus } from '../payments/PaymentAdapter.js';
-import { readChatQuote } from '../quotes/chat-quotes.js';
-import { readQuote } from '../quotes/quotes.js';
+import { insertQuote, readQuote } from '../quotes/quotes.js';
 import { ApiError } from '../routes/errors.js';
 import { readMandate } from './mandates.js';
+import { selectPurchaseQuote } from './select-quote.js';
 
 const orderColumns = `id, mandate_id AS mandateId, quote_id AS quoteId, status,
-  pay_id AS payId, amount, refunded, simulated, created_at AS createdAt`;
+  pay_id AS payId, amount, refunded, simulated, created_at AS createdAt, replacement`;
 
 function parseOrder(row: object): Order {
-  return orderSchema.parse({ ...row, simulated: Boolean('simulated' in row && row.simulated) });
+  const raw = row as { simulated: number; replacement: string | null };
+  return orderSchema.parse({
+    ...row, simulated: raw.simulated === 1, replacement: raw.replacement ? JSON.parse(raw.replacement) : undefined,
+  });
 }
 
 export function createOrderService(db: Database, adapter: PaymentAdapter, now: () => Date, simulated = true) {
@@ -31,37 +33,47 @@ export function createOrderService(db: Database, adapter: PaymentAdapter, now: (
     const prior = db.prepare(`SELECT ${orderColumns} FROM orders WHERE mandate_id = ?`).get(mandateId) as object | undefined;
     if (prior) return { kind: 'existing' as const, order: parseOrder(prior) };
 
-    const { mandate, exactProductId } = readMandate(db, mandateId);
-    const boundQuote = db.prepare(`
-      SELECT q.id FROM mandates m JOIN quotes q ON q.id = m.quote_id
-      WHERE m.id = ? AND q.chat_session_id IS NOT NULL
-    `).pluck().get(mandateId);
-    if (boundQuote ? boundQuote !== quoteId : readChatQuote(db, quoteId) !== null) {
+    const { mandate, approvedQuoteId, exactProductId } = readMandate(db, mandateId);
+    if (approvedQuoteId !== quoteId) {
       throw new ApiError(409, 'QUOTE_MISMATCH', 'შეკვეთას თანხმობაში მითითებული შეთავაზება სჭირდება.');
     }
-    const quote = readQuote(db, quoteId);
-    const entry = readCatalog(db).find(row => row.offer.id === quote.offerId);
+    const approved = readQuote(db, approvedQuoteId);
     const date = now();
-    const result = evaluate({ ...mandate, exactProductId }, quote, entry, date);
-    log('purchase_guard', 'demo', { mandateId, quoteId }, { ...result, hash: quote.hash });
-    if (!result.allow) return { kind: 'blocked' as const, reasons: result.reasons };
+    const selected = selectPurchaseQuote({ ...mandate, exactProductId }, approved, readCatalog(db), date);
+    log('purchase_guard', 'demo', { mandateId, quoteId: approved.id }, { ...selected.review, hash: approved.hash });
+    if (selected.kind === 'blocked') return selected;
+
+    const { quote, replacement } = selected;
     adapter.validateCharge?.(quote.total);
 
     const changed = db.prepare("UPDATE mandates SET status = 'reserved' WHERE id = ? AND status = 'active'").run(mandateId);
-    if (changed.changes !== 1) return { kind: 'blocked' as const, reasons: ['MANDATE_NOT_ACTIVE'] };
+    if (changed.changes !== 1) {
+      return {
+        kind: 'blocked' as const, reasons: ['MANDATE_NOT_ACTIVE'],
+        approvedTotal: approved.total, currentTotal: quote.total,
+      };
+    }
+    insertQuote(db, quote);
     const order: Order = {
-      id: randomUUID(), mandateId, quoteId, status: 'created', amount: quote.total,
-      refunded: 0, payId: null, simulated, createdAt: date.toISOString(),
+      id: randomUUID(), mandateId, quoteId: quote.id, status: 'created', amount: quote.total,
+      refunded: 0, payId: null, simulated, createdAt: date.toISOString(), replacement,
     };
     const attemptId = randomUUID();
     db.prepare(`
-      INSERT INTO orders (id, mandate_id, quote_id, status, amount, simulated, created_at)
-      VALUES (@id, @mandateId, @quoteId, @status, @amount, @simulated, @createdAt)
-    `).run({ ...order, simulated: Number(simulated) });
+      INSERT INTO orders (id, mandate_id, quote_id, status, amount, simulated, created_at, replacement)
+      VALUES (@id, @mandateId, @quoteId, @status, @amount, @simulated, @createdAt, @replacement)
+    `).run({ ...order, simulated: Number(simulated), replacement: replacement ? JSON.stringify(replacement) : null });
     db.prepare(`
       INSERT INTO payment_attempts (id, order_id, merchant_payment_id, status, created_at)
       VALUES (?, ?, ?, 'created', ?)
     `).run(attemptId, order.id, attemptId, order.createdAt);
+    log('purchase_guard', 'system', { mandateId, orderId: order.id, quoteId: quote.id },
+      { allow: true, reasons: [], hash: quote.hash });
+    if (replacement) {
+      log('purchase_alternative_selected', 'system', {
+        mandateId, orderId: order.id, quoteId: quote.id, originalQuoteId: approved.id,
+      }, { ...replacement, criterion: 'total_then_delivery_eta', previousTotal: approved.total, selectedTotal: quote.total });
+    }
     return { kind: 'reserved' as const, order, attemptId };
   });
 

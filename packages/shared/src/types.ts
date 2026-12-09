@@ -8,6 +8,8 @@ import type {
   orderSchema,
   orderStatusSchema,
   productSchema,
+  purchaseBlockedSchema,
+  purchaseReplacementSchema,
   quoteSchema,
   quotePreviewSchema,
   requirementsSchema,
@@ -21,6 +23,8 @@ export type Requirements = z.infer<typeof requirementsSchema>;
 export type Quote = z.infer<typeof quoteSchema>;
 export type ApprovalTerms = z.infer<typeof approvalTermsSchema>;
 export type QuotePreview = z.infer<typeof quotePreviewSchema>;
+export type PurchaseBlocked = z.infer<typeof purchaseBlockedSchema>;
+export type PurchaseReplacement = z.infer<typeof purchaseReplacementSchema>;
 export type Mandate = z.infer<typeof mandateSchema>;
 export type OrderStatus = z.infer<typeof orderStatusSchema>;
 export type Order = z.infer<typeof orderSchema>;

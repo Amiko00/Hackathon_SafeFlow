@@ -1,6 +1,6 @@
 import {
   deliverySchema, mandateSchema, moneySchema, offerSchema, orderSchema, orderStatusSchema, productSchema,
-  quotePreviewSchema, requirementsSchema,
+  purchaseBlockedSchema, quotePreviewSchema, requirementsSchema,
 } from '@ipove/shared';
 import { z } from 'zod';
 import { simulatorOutcomes } from './contracts';
@@ -53,8 +53,8 @@ export class ShoppingApiError extends Error {
 }
 
 async function call<Output extends z.ZodType>(path: string, schema: Output, {
-  body, signal, publicRoute = false,
-}: { body?: object; signal?: AbortSignal; publicRoute?: boolean } = {}): Promise<z.output<Output>> {
+  body, signal, publicRoute = false, acceptedStatus,
+}: { body?: object; signal?: AbortSignal; publicRoute?: boolean; acceptedStatus?: number } = {}): Promise<z.output<Output>> {
   const headers: Record<string, string> = {};
   if (!publicRoute) {
     const token = sessionStorage.getItem(demoTokenKey);
@@ -70,12 +70,12 @@ async function call<Output extends z.ZodType>(path: string, schema: Output, {
     throw new Error('სერვერთან კავშირი ვერ დამყარდა.');
   });
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
+  const parsed = schema.safeParse(payload);
+  if (!response.ok && (response.status !== acceptedStatus || !parsed.success)) {
     const error = errorBody.safeParse(payload).data;
     throw new ShoppingApiError(response.status, error?.message
       ?? (error?.blocked ? 'შესყიდვა ვერ შესრულდა. ხელახლა მოძებნე შეთავაზება.' : 'მოქმედება ვერ შესრულდა.'));
   }
-  const parsed = schema.safeParse(payload);
   if (!parsed.success) throw new Error('სერვერის პასუხის წაკითხვა ვერ მოხერხდა.');
   return parsed.data;
 }
@@ -115,7 +115,9 @@ export function createHttpApi(): ShoppingApi {
     async confirm(quoteId) {
       const mandate = await call('/mandates', mandateSchema, { body: { sessionId: chatSession(), quoteId } });
       try {
-        return await call('/purchases', orderSchema, { body: { mandateId: mandate.id, quoteId } });
+        return await call('/purchases', z.union([orderSchema, purchaseBlockedSchema]), {
+          body: { mandateId: mandate.id, quoteId }, acceptedStatus: 409,
+        });
       } catch (error) {
         if (error instanceof ShoppingApiError && error.status < 500) throw error;
         throw new Error('შეკვეთის შედეგი უცნობია. გადაამოწმე ისტორიაში.');

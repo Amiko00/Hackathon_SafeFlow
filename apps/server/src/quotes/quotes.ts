@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Database } from 'better-sqlite3';
 import { moneySchema, quoteSchema } from '@ipove/shared';
-import type { ApprovalTerms, Product, Quote } from '@ipove/shared';
+import type { ApprovalTerms, Offer, Product, Quote } from '@ipove/shared';
 import { readCatalog } from '../catalog/repository.js';
 import { cityKey } from '../catalog/delivery.js';
 import { ApiError } from '../routes/errors.js';
@@ -31,6 +31,36 @@ export function readQuote(db: Database, id: string): Quote {
   return quoteSchema.parse(row);
 }
 
+export function buildQuote(offer: Offer, qty: number, city: string, now: Date): Quote {
+  const shipping = offer.deliveries.find(item => cityKey(item.city) === cityKey(city));
+  if (!shipping) throw new ApiError(409, 'DELIVERY_UNAVAILABLE', 'ამ ქალაქში მიწოდება მიუწვდომელია.');
+  const total = offer.price * qty + shipping.fee;
+  if (!moneySchema.safeParse(total).success) {
+    throw new ApiError(422, 'INVALID_TOTAL', 'ჯამური ფასი დასაშვებ დიაპაზონს სცდება.');
+  }
+  const fields = {
+    id: randomUUID(), offerId: offer.id, productId: offer.productId, storeId: offer.storeId, sku: offer.sku,
+    qty, unitPrice: offer.price, delivery: shipping.fee, total, currency: 'GEL' as const,
+    city: shipping.city, etaDays: shipping.verified ? shipping.etaDays : null,
+    expiresAt: new Date(now.getTime() + 10 * 60_000).toISOString(),
+  };
+  return { ...fields, hash: hashQuote(fields) };
+}
+
+export function insertQuote(
+  db: Database, quote: Quote, chat?: { sessionId: string; revision: number; terms: ApprovalTerms | null },
+): void {
+  db.prepare(`
+    INSERT INTO quotes (id, offer_id, product_id, store_id, sku, qty, unit_price, delivery,
+      total, currency, city, eta_days, expires_at, hash, chat_session_id, chat_revision, chat_terms)
+    VALUES (@id, @offerId, @productId, @storeId, @sku, @qty, @unitPrice, @delivery,
+      @total, @currency, @city, @etaDays, @expiresAt, @hash, @sessionId, @revision, @terms)
+  `).run({
+    ...quote, sessionId: chat?.sessionId ?? null, revision: chat?.revision ?? null,
+    terms: chat?.terms ? JSON.stringify(chat.terms) : null,
+  });
+}
+
 export function createQuote(
   db: Database, offerId: string, qty: number, city: string, now: Date,
   { checkoutOnly = false, chat }: { checkoutOnly?: boolean; chat?: ChatQuote } = {},
@@ -42,32 +72,12 @@ export function createQuote(
     if (checkoutOnly && !offer.canCheckout) {
       throw new ApiError(409, 'CHECKOUT_UNSUPPORTED', 'ამ შეთავაზების შეძენა მიუწვდომელია.');
     }
-    const shipping = offer.deliveries.find(item => cityKey(item.city) === cityKey(city));
-    if (!shipping) throw new ApiError(409, 'DELIVERY_UNAVAILABLE', 'ამ ქალაქში მიწოდება მიუწვდომელია.');
-    const total = offer.price * qty + shipping.fee;
-    if (!moneySchema.safeParse(total).success) {
-      throw new ApiError(422, 'INVALID_TOTAL', 'ჯამური ფასი დასაშვებ დიაპაზონს სცდება.');
-    }
-    const fields = {
-      id: randomUUID(), offerId, productId: offer.productId, storeId: offer.storeId, sku: offer.sku,
-      qty, unitPrice: offer.price, delivery: shipping.fee, total, currency: 'GEL' as const,
-      city: shipping.city, etaDays: shipping.verified ? shipping.etaDays : null,
-      expiresAt: new Date(now.getTime() + 10 * 60_000).toISOString(),
-    };
-    const quote = { ...fields, hash: hashQuote(fields) };
+    const quote = buildQuote(offer, qty, city, now);
     const terms: ApprovalTerms | null = chat?.purchaseRequested ? {
-      productRules: exactProductRules(product), qty, stores: [quote.storeId], maxTotal: total,
+      productRules: exactProductRules(product), qty, stores: [quote.storeId], maxTotal: quote.total,
       currency: quote.currency, city: quote.city, deadline: chat.deadline, expiresAt: quote.expiresAt,
     } : null;
-    db.prepare(`
-      INSERT INTO quotes (id, offer_id, product_id, store_id, sku, qty, unit_price, delivery,
-        total, currency, city, eta_days, expires_at, hash, chat_session_id, chat_revision, chat_terms)
-      VALUES (@id, @offerId, @productId, @storeId, @sku, @qty, @unitPrice, @delivery,
-        @total, @currency, @city, @etaDays, @expiresAt, @hash, @sessionId, @revision, @terms)
-    `).run({
-      ...quote, sessionId: chat?.sessionId ?? null, revision: chat?.revision ?? null,
-      terms: terms ? JSON.stringify(terms) : null,
-    });
+    insertQuote(db, quote, chat && { ...chat, terms });
     return quote;
   }).immediate();
 }

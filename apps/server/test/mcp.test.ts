@@ -33,7 +33,7 @@ it('spawns the MCP server, exercises exactly three tools, and records their call
     const productId = result.best?.product.id;
     if (!productId) throw new Error('Expected a matching product');
     const { offers } = await connection.getOffers(productId, 'ქუთაისი');
-    expect(offers.map(item => item.offer.storeId)).toEqual(['store-b', 'store-c', 'store-demo']);
+    expect(offers.map(item => item.offer.storeId)).toEqual(['store-b', 'store-c', 'store-demo', 'store-demo']);
     expect(offers.every(item => item.offer.deliveries.length === 1
       && item.offer.deliveries[0].city === 'Kutaisi')).toBe(true);
     const untrusted = offers.find(item => item.offer.storeId === 'store-c');

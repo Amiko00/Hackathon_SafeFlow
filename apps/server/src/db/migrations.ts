@@ -162,6 +162,9 @@ const migrations = [
   ALTER TABLE quotes ADD COLUMN chat_terms TEXT;
   CREATE INDEX quotes_chat_lookup ON quotes(chat_session_id, chat_revision);
   `,
+  `
+  ALTER TABLE orders ADD COLUMN replacement TEXT;
+  `,
 ];
 
 export function migrate(db: Database): void {
