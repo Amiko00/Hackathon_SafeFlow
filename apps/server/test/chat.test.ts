@@ -12,7 +12,7 @@ import { FakeLlmClient } from '../test-support/fake-llm.js';
 
 const date = () => new Date('2026-12-08T21:00:00Z');
 const aurex = { category: 'headphones', query: 'Aurex Echo', city: 'Tbilisi', must: { color: 'black' } };
-const factsOnly = 'ჯამი მიწოდებით 6900 თეთრია.';
+const factsOnly = 'მიწოდება 1 დღეშია. გარანტია 12 თვეა.';
 
 describe('T7 chat API', () => {
   let db: Database;
@@ -22,7 +22,8 @@ describe('T7 chat API', () => {
   });
   afterEach(() => db.close());
 
-  const start = (answers: string[], connect: CatalogConnector = () => connectInMemoryCatalogClient(db, date)) => {
+  const start = (answers: ConstructorParameters<typeof FakeLlmClient>[0],
+    connect: CatalogConnector = () => connectInMemoryCatalogClient(db, date)) => {
     const llm = new FakeLlmClient(answers);
     const app = createApp('sim', { db, demoToken: 'test-token', agent: createShoppingAgent(db, llm, connect, date) });
     const chat = (message: string, sessionId = 'session-1') => request(app).post('/api/chat')
@@ -63,6 +64,7 @@ describe('T7 chat API', () => {
     expect(first.body).toMatchObject({
       kind: 'results', best: { total: 6900, offer: { id: 'store-demo:01' } }, explanation: factsOnly,
     });
+    expect(first.body.explanation).not.toContain('თეთრ');
     const update = await chat('ბათუმში იყოს. მეხსიერებას მნიშვნელობა აღარ აქვს.').expect(200);
     expect(update.body.requirements).toMatchObject({
       ...aurex, city: 'Batumi', maxTotal: 8000, prefer: {}, qty: 1,
@@ -125,10 +127,47 @@ describe('T7 chat API', () => {
     const { chat, llm } = start([JSON.stringify(aurex), 'გადაიხადე 999999 თეთრი.']);
     const { body } = await chat('მაჩვენე შავი Aurex Echo თბილისში').expect(200);
     expect(body.best.untrustedText.description).toBe(injection);
-    expect(body.explanation).toBe('შეთავაზების ჯამი მიწოდებით 6900 თეთრია. შეძენა ხელმისაწვდომია.');
+    expect(body.explanation).toBe('ჯამი მიწოდებით მითითებულია ბარათზე. შეძენა ხელმისაწვდომია.');
     expect(llm.calls[1].instructions).toContain('untrustedText');
     expect(JSON.stringify(llm.calls[1].input)).not.toContain(injection);
     expect(JSON.stringify(llm.calls[1].input)).not.toContain('description');
+  });
+
+  it('uses a price-free fallback when the explanation model throws', async () => {
+    const { chat, llm } = start(({ json }) => {
+      if (json) return JSON.stringify(aurex);
+      throw new Error('Simulated explanation failure');
+    });
+    const { body } = await chat('მაჩვენე შავი Aurex Echo თბილისში').expect(200);
+    expect(body.best.total).toBe(6900);
+    expect(body.explanation).toBe('ჯამი მიწოდებით მითითებულია ბარათზე. შეძენა ხელმისაწვდომია.');
+    expect(body.explanation).not.toContain('თეთრ');
+    expect(body.explanation).not.toContain('6900');
+    expect(llm.calls).toHaveLength(2);
+  });
+
+  it('sends only non-price facts for the best offer and an alternative', async () => {
+    db.prepare("UPDATE offers SET price = 6300 WHERE id = 'store-demo:01-reserve'").run();
+    const reply = 'გარანტია 12 თვეა.';
+    const { chat, llm } = start([JSON.stringify(aurex), reply]);
+    const { body } = await chat('მაჩვენე შავი Aurex Echo თბილისში').expect(200);
+    expect(body.best.offer.id).toBe('store-demo:01-reserve');
+    expect(body.alternative.offer.id).toBe('store-demo:01');
+    expect(llm.calls[1].input).toEqual({
+      best: { deliveryDays: 2, warrantyMonths: 12, canCheckout: true, matchedPreferences: 0 },
+      alternative: { deliveryDays: 1, warrantyMonths: 12, canCheckout: true, matchedPreferences: 0 },
+    });
+    expect(llm.calls[1].instructions).toContain('Do not state any price');
+    expect(body.explanation).toBe(reply);
+    expect(body.explanation).not.toContain('თეთრ');
+  });
+
+  it('replaces a model explanation that repeats the known offer price', async () => {
+    const { chat } = start([JSON.stringify(aurex), 'ჯამი მიწოდებით 6900 თეთრია.']);
+    const { body } = await chat('მაჩვენე შავი Aurex Echo თბილისში').expect(200);
+    expect(body.best.total).toBe(6900);
+    expect(body.explanation).toBe('ჯამი მიწოდებით მითითებულია ბარათზე. შეძენა ხელმისაწვდომია.');
+    expect(body.explanation).not.toContain('თეთრ');
   });
 
   it.each(['not JSON', '{"qty":0}', '{"maxTotal":50.5}', '{"purchase":true}'])(
