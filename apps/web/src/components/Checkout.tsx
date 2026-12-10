@@ -101,6 +101,9 @@ export function ApprovalCard({ preview, simulated, busy, onConfirm, onCancel }: 
         <div><dt>{terms ? 'თანხმობის ვადა' : 'ფასის მოქმედების ვადა'}</dt><dd>{timestamp(quote.expiresAt)}</dd></div>
       </dl>
       <div className="checkout-total"><span>ჯამი მიწოდებით</span><strong>{money(quote.total)}</strong></div>
+      {terms === null && (
+        <p className="checkout-note">ყიდვისთვის დაწერე მოთხოვნა სიტყვებით, მაგალითად: „მინდა … ყიდვა“.</p>
+      )}
       <div className="action-row">
         {terms && <button className="button button-primary" type="button" disabled={busy} onClick={onConfirm}>ვადასტურებ</button>}
         <button className="button button-secondary" type="button" disabled={busy} onClick={onCancel}>
