@@ -56,11 +56,16 @@ export function readNestedJson(input: string): CatalogEntry[] {
 export function readStoreCsv(input: string): CatalogEntry[] {
   const rows = parse(input, { bom: true, columns: true, skip_empty_lines: true }) as Record<string, string>[];
   const nullableInteger = (value: string) => value === '' ? null : Number(value);
-  return rows.map(row => listing('store-b', {
+  return rows.filter(row => {
+    const price = nullableInteger(row.cost_tetri.trim());
+    if (price !== null && Number.isSafeInteger(price)) return true;
+    console.warn(row.item_code);
+    return false;
+  }).map(row => listing('store-b', {
     sku: row.item_code,
     title: row.label,
     description: row.details,
-    price: nullableInteger(row.cost_tetri) ?? NaN,
+    price: Number(row.cost_tetri),
     stock: nullableInteger(row.units_left),
     warrantyMonths: nullableInteger(row.cover_months),
     fetchedAt: row.updated,

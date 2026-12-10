@@ -1,7 +1,7 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { Requirements } from '@ipove/shared';
 import { openDatabase } from '../src/db/index.js';
-import { readSyntheticStores } from '../src/catalog/adapters.js';
+import { readStoreCsv, readSyntheticStores } from '../src/catalog/adapters.js';
 import type { CatalogEntry } from '../src/catalog/adapters.js';
 import { matchProducts } from '../src/catalog/matching.js';
 import { readCatalog, seedCatalog } from '../src/catalog/repository.js';
@@ -19,6 +19,29 @@ function listing(id: string) {
   if (!result) throw new Error(`Missing fixture ${id}`);
   return result;
 }
+
+it.each(['', '   ', 'not-a-price', '12.5', 'Infinity', '9007199254740992'])(
+  'skips a CSV row with invalid price %j and keeps the valid offer searchable', price => {
+    const header = 'item_code,label,details,cost_tetri,units_left,cover_months,updated,family,maker,series,'
+      + 'tbilisi_fee,tbilisi_days,kutaisi_fee,kutaisi_days,batumi_fee,batumi_days';
+    const input = [
+      header,
+      `bad-price,Missing price,Private description,${price},5,12,2026-12-05T00:00:00Z,headphones,Aurex,Echo,300,2,,,,`,
+      'valid-price,Valid offer,Test description,4200,5,12,2026-12-05T00:00:00Z,headphones,Aurex,Echo,300,2,,,,',
+    ].join('\n');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const entries = readStoreCsv(input);
+      expect(entries).toHaveLength(1);
+      expect(entries[0].offer).toMatchObject({ id: 'store-b:valid-price', price: 4200 });
+      expect(warn.mock.calls).toEqual([['bad-price']]);
+      expect(rankCatalog(entries, defaults, now).best?.offer.id).toBe('store-b:valid-price');
+      expect(rankCatalog(entries, { ...defaults, query: 'Missing price' }, now).best).toBeNull();
+    } finally {
+      warn.mockRestore();
+    }
+  },
+);
 
 it('normalizes all feeds and repeatedly seeds the same complete catalog', () => {
   const db = openDatabase(':memory:');
