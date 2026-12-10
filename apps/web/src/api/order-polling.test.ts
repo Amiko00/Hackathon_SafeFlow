@@ -1,6 +1,6 @@
 import type { Order } from '@ipove/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { pollOrder } from './order-polling';
+import { canPoll, pollOrder } from './order-polling';
 
 const pending: Order = {
   id: 'order', mandateId: 'mandate', quoteId: 'quote', status: 'pending', payId: null,
@@ -10,6 +10,11 @@ const pending: Order = {
 describe('order polling', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+
+  it('polls an unknown order only when it has a payment ID', () => {
+    expect(canPoll({ ...pending, status: 'unknown', payId: null })).toBe(false);
+    expect(canPoll({ ...pending, status: 'unknown', payId: 'payment' })).toBe(true);
+  });
 
   it('reads every two seconds and stops at sixty seconds', async () => {
     const refresh = vi.fn(async () => pending);

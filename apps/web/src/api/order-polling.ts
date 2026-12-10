@@ -1,7 +1,8 @@
 import type { Order } from '@ipove/shared';
 
-export function canPoll(status: Order['status']): boolean {
-  return ['created', 'pending', 'needs_action', 'unknown', 'refund_pending'].includes(status);
+export function canPoll({ status, payId }: Order): boolean {
+  if (status === 'unknown') return payId !== null;
+  return ['created', 'pending', 'needs_action', 'refund_pending'].includes(status);
 }
 
 export function pollOrder(
@@ -28,7 +29,7 @@ export function pollOrder(
       const order = await refresh(controller.signal);
       if (controller.signal.aborted || Date.now() >= deadline) return;
       onOrder(order);
-      if (!canPoll(order.status)) finish();
+      if (!canPoll(order)) finish();
     } catch {
       // A transient status-read error can be checked again within the same window.
     } finally {

@@ -120,7 +120,9 @@ export function OrderCard({ order, busy, polling, onRefresh }: {
       ? 'სიმულირებული გადახდა დამატებით მოქმედებას ელოდება.'
       : 'გადაამოწმე ბანკის მიერ მოთხოვნილი მოქმედება, შემდეგ განაახლე სტატუსი.',
     pending: 'გადახდის დადასტურებას ველოდებით.',
-    unknown: 'თანხა შესაძლოა ჩამოჭრილი იყოს. გადაამოწმე ამავე შეკვეთის სტატუსი.',
+    unknown: order.payId === null
+      ? `ბანკის პასუხი დაიკარგა. თანხა შესაძლოა ჩამოჭრილი იყოს. ხელახლა ნუ გადაიხდი. შეკვეთის ნომერი: ${order.id}`
+      : 'თანხა შესაძლოა ჩამოჭრილი იყოს. გადაამოწმე ამავე შეკვეთის სტატუსი.',
   } as Partial<Record<Order['status'], string>>;
   return (
     <section className="panel checkout order-card" aria-labelledby="order-heading">
@@ -139,8 +141,10 @@ export function OrderCard({ order, busy, polling, onRefresh }: {
       {statusNote[order.status] && <p className="checkout-note">{statusNote[order.status]}</p>}
       <div className="checkout-total"><span>შეკვეთის თანხა</span><strong>{money(order.amount)}</strong></div>
       {order.refunded > 0 && <p>დაბრუნებული თანხა {money(order.refunded)}</p>}
-      {polling ? <p className="muted small">სტატუსი ავტომატურად მოწმდება…</p>
-        : <button className="button button-secondary" type="button" onClick={onRefresh} disabled={busy}>სტატუსის განახლება</button>}
+      {(order.status !== 'unknown' || order.payId !== null) && (
+        polling ? <p className="muted small">სტატუსი ავტომატურად მოწმდება…</p>
+          : <button className="button button-secondary" type="button" onClick={onRefresh} disabled={busy}>სტატუსის განახლება</button>
+      )}
     </section>
   );
 }

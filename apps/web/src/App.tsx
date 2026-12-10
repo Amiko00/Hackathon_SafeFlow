@@ -89,7 +89,7 @@ export function App({ api, mock }: { api: ShoppingApi; mock: boolean }) {
   const authorized = mock || !!token;
   const simulated = mode === 'sim';
   const orderId = view?.kind === 'order' ? view.order.id : undefined;
-  const shouldPoll = view?.kind === 'order' && canPoll(view.order.status);
+  const shouldPoll = view?.kind === 'order' && canPoll(view.order);
 
   useEffect(() => {
     function syncPage() { setPage(currentPage()); }
