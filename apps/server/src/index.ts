@@ -20,6 +20,9 @@ const agent = env.OPENAI_API_KEY && env.LLM_MODEL
   ? createShoppingAgent(db, new OpenAiLlmClient(env.OPENAI_API_KEY, env.LLM_MODEL),
     () => env.DB_PATH === ':memory:' ? connectInMemoryCatalogClient(db) : connectCatalogClient({ dbPath: env.DB_PATH }))
   : undefined;
-createApp(env.PAYMENT_MODE, { db, demoToken: env.DEMO_TOKEN, tbc, agent }).listen(env.PORT, '127.0.0.1', () => {
+// Demo-only fallback so a fresh Codespace can be tried without manually setting .env.
+// Do not use this public demo token in production or with real payment credentials.
+const demoToken = env.DEMO_TOKEN || 'ipove-hackathon-2026';
+createApp(env.PAYMENT_MODE, { db, demoToken, tbc, agent }).listen(env.PORT, '127.0.0.1', () => {
   console.log(`API listening on http://127.0.0.1:${env.PORT}`);
 });

@@ -17,9 +17,6 @@ from extractors import (
 from models import ProductOffer, Website
 
 
-
-
-
 def _host(url: str) -> str:
     return urlparse(url).netloc.lower().removeprefix("www.")
 

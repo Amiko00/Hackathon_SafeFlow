@@ -42,3 +42,14 @@ packages/shared/src/{types.ts,schemas.ts}
 - Finish only when `npm run typecheck && npm test` passes.
 - Report: files changed, how to verify, assumptions, what is still unverified.
 - All user-facing text is Georgian. Code, comments and commits are English.
+
+## Demo token (Codespaces / local simulator)
+
+A fresh demo checkout uses `ipove-hackathon-2026` automatically when `DEMO_TOKEN` is
+not set. The web app stores this demo token in the current browser session, so the
+manual token prompt is not required for the default demo setup. You can override it
+by setting `DEMO_TOKEN` in your private `.env` file.
+
+**Demo only:** this fallback token is visible in the source code and is not a production
+secret. Keep `PAYMENT_MODE=sim`; never use the fallback token with real payment credentials
+or a public production deployment. `.env` remains gitignored.

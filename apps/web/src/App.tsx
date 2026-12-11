@@ -71,7 +71,14 @@ function RequirementChips({ requirements }: { requirements: Requirements }) {
 export function App({ api, mock }: { api: ShoppingApi; mock: boolean }) {
   const [page, setPage] = useState(currentPage);
   const [editingToken, setEditingToken] = useState(false);
-  const [token, setToken] = useState(() => sessionStorage.getItem(demoTokenKey) ?? '');
+  const [token, setToken] = useState(() => {
+    const saved = sessionStorage.getItem(demoTokenKey);
+    if (saved) return saved;
+    // Must match the server's demo-only fallback in apps/server/src/index.ts.
+    const demoToken = 'ipove-hackathon-2026';
+    sessionStorage.setItem(demoTokenKey, demoToken);
+    return demoToken;
+  });
   const [mode, setMode] = useState<PaymentMode | null>(mock ? 'sim' : null);
   const [message, setMessage] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
