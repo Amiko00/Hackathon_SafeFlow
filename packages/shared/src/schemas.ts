@@ -4,7 +4,7 @@ export const moneySchema = z.int().nonnegative();
 const quantitySchema = z.int().positive();
 const countSchema = z.int().nonnegative().nullable();
 const attributesSchema = z.record(z.string(), z.string());
-const categorySchema = z.enum(['headphones', 'kitchen', 'cosmetics']);
+const categorySchema = z.enum(['headphones', 'kitchen', 'cosmetics', 'electronics']);
 const currencySchema = z.literal('GEL');
 
 export const productSchema = z.object({

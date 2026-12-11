@@ -2,11 +2,26 @@ import json
 import re
 from typing import Any, Optional
 from urllib.parse import urljoin
-from bs4 import BeautifulSoup
+from scrapling import Selector
 from models import ProductOffer
 
 IN_STOCK_TOKENS = ("instock", "in_stock", "in stock", "available in stores", "available", "მარაგშია", "მარაგში", "ხელმისაწვდომია")
 OUT_OF_STOCK_TOKENS = ("out of stock", "unavailable", "not available", "არ არის მარაგში", "ამოწურულია", "არ არის ხელმისაწვდომი")
+
+
+def parse_html(html: Optional[str]) -> Selector:
+    """Parse markup with Scrapling; an empty document is still a valid (empty) page."""
+    return Selector(html or "<html></html>")
+
+
+def node_text(node: Any) -> str:
+    """Visible text of a node with whitespace collapsed (scripts and styles excluded)."""
+    return " ".join(node.get_all_text(separator=" ", strip=True).split())
+
+
+def node_attr(node: Any, name: str) -> Optional[str]:
+    value = node.attrib.get(name)
+    return str(value) if value else None
 
 
 PAGE_CHALLENGE_MARKERS = ("cf-browser-verification", "Just a moment...", "Access denied")
@@ -167,11 +182,11 @@ def _find_product_nodes(payload: Any) -> list[dict[str, Any]]:
 
 
 def extract_json_ld(html: str, url: str, website: str) -> Optional[ProductOffer]:
-    soup = BeautifulSoup(html, "html.parser")
-    scripts = soup.find_all("script", attrs={"type": "application/ld+json"})
+    page = parse_html(html)
+    scripts = page.css('script[type="application/ld+json"]')
 
     for script in scripts:
-        raw_text = script.string or script.get_text()
+        raw_text = script.text
         if not raw_text:
             continue
         try:
@@ -209,11 +224,11 @@ def extract_json_ld(html: str, url: str, website: str) -> Optional[ProductOffer]
 
 def extract_itemlist_urls(html: str, base_url: str) -> list[str]:
     """Extract product URLs if a search/category page embeds Schema.org ItemList JSON-LD."""
-    soup = BeautifulSoup(html, "html.parser")
+    page = parse_html(html)
     urls: list[str] = []
 
-    for script in soup.find_all("script", attrs={"type": "application/ld+json"}):
-        raw_text = script.string or script.get_text()
+    for script in page.css('script[type="application/ld+json"]'):
+        raw_text = script.text
         if not raw_text:
             continue
         try:

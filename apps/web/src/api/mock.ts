@@ -7,6 +7,7 @@ const categoryTerms: Record<Product['category'], RegExp> = {
   headphones: /ყურსასმენ|headphone|aurex/i,
   kitchen: /ბლენდ|სამზარეულ|blender|lumo/i,
   cosmetics: /კრემ|კოსმეტიკ|cream|kvira/i,
+  electronics: /ტელეფონ|ლეპტოპ|ელექტრონიკ|phone|laptop|iphone/i,
 };
 const destinations = ['თბილისი', 'ბათუმი', 'ქუთაისი'] as const;
 const cityTerms: Record<typeof destinations[number], RegExp> = {

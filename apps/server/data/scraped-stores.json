@@ -1,0 +1,21 @@
+{
+  "_note": "Delivery data for scraped stores. The scraper does not collect delivery fees or ETAs, so every entry here is an assumption: edit it with real values. verified=false keeps these deliveries out of deadline matching and blocks any purchase.",
+  "stores": {
+    "zoommer.ge": {
+      "storeId": "zoommer",
+      "deliveries": [
+        { "city": "Tbilisi", "fee": 0, "etaDays": null, "verified": false },
+        { "city": "Kutaisi", "fee": 0, "etaDays": null, "verified": false },
+        { "city": "Batumi", "fee": 0, "etaDays": null, "verified": false }
+      ]
+    },
+    "alta.ge": {
+      "storeId": "alta",
+      "deliveries": [
+        { "city": "Tbilisi", "fee": 0, "etaDays": null, "verified": false },
+        { "city": "Kutaisi", "fee": 0, "etaDays": null, "verified": false },
+        { "city": "Batumi", "fee": 0, "etaDays": null, "verified": false }
+      ]
+    }
+  }
+}

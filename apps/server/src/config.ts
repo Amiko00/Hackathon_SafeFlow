@@ -15,6 +15,7 @@ const schema = z.object({
   PUBLIC_BASE_URL: z.url().optional(),
   OPENAI_API_KEY: optionalText,
   LLM_MODEL: optionalText,
+  SCRAPER_DB_PATH: optionalText,
 }).superRefine((env, ctx) => {
   if (env.PAYMENT_MODE === 'tbc') {
     for (const key of ['TBC_BASE_URL', 'TBC_API_KEY', 'TBC_CLIENT_ID', 'TBC_CLIENT_SECRET'] as const) {

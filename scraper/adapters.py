@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import re
 from urllib.parse import quote, quote_plus, urljoin, urlparse
-from bs4 import BeautifulSoup
+from scrapling import Selector
 
 from extractors import (
-    clean_price, extract_itemlist_urls, extract_json_ld,
-    normalize_product_name, parse_availability,
+    clean_price, extract_itemlist_urls, extract_json_ld, node_attr, node_text,
+    normalize_product_name, parse_availability, parse_html,
 )
 from models import ProductOffer, Website
+
+
+
 
 
 def _host(url: str) -> str:
@@ -41,18 +44,18 @@ class BaseStoreAdapter:
         return self.search_url_template.format(query=quote(query.strip(), safe=""))
 
     def extract_search_result_urls(self, html: str, base_url: str, limit: int = 30) -> list[str]:
-        soup = BeautifulSoup(html or "", "html.parser")
+        page = parse_html(html)
         candidates = extract_itemlist_urls(html or "", base_url)
         pattern = re.compile(self.product_url_regex, re.IGNORECASE)
         anchors = []
         for selector in (*self.product_link_selectors, *self.config.get("product_link_selectors", [])):
             try:
-                anchors.extend(soup.select(selector))
+                anchors.extend(page.css(selector))
             except Exception:
                 continue
-        anchors.extend(soup.find_all("a", href=True))
+        anchors.extend(page.css("a[href]"))
         for anchor in anchors:
-            href = anchor.get("href")
+            href = node_attr(anchor, "href")
             if not href:
                 continue
             full = urljoin(base_url, href.split("#", 1)[0])
@@ -73,23 +76,24 @@ class BaseStoreAdapter:
         structured = extract_json_ld(html, url, self.website_name)
         if structured and structured.is_complete:
             return structured
-        soup = BeautifulSoup(html or "", "html.parser")
+        soup = parse_html(html)
         selectors = self.config.get("selectors", {})
         title_el = None
         for selector in (selectors.get("title"), "h1", "meta[property='og:title']", "meta[name='twitter:title']"):
             if not selector:
                 continue
             try:
-                title_el = soup.select_one(selector)
+                title_el = soup.css(selector).first
             except Exception:
                 title_el = None
             if title_el:
                 break
-        raw_title = (title_el.get("content") if title_el and title_el.name == "meta"
-                     else title_el.get_text(" ", strip=True) if title_el else None)
+        raw_title = (node_attr(title_el, "content") if title_el and title_el.tag == "meta"
+                     else node_text(title_el) if title_el else None)
         brand = self._brand_from_page(soup)
         if not raw_title:
-            raw_title = soup.title.get_text(" ", strip=True) if soup.title else None
+            title_tag = soup.css("title").first
+            raw_title = node_text(title_tag) if title_tag else None
 
         price = self._price_from_page(soup, raw_title)
         stock = self._stock_from_page(soup)
@@ -102,16 +106,16 @@ class BaseStoreAdapter:
             extraction_source=f"{self.domain}:store-dom",
         )
 
-    def _brand_from_page(self, soup: BeautifulSoup) -> str | None:
+    def _brand_from_page(self, soup: Selector) -> str | None:
         for selector in ("[itemprop='brand']", ".product-brand", "[class*='brand']"):
-            el = soup.select_one(selector)
+            el = soup.css(selector).first
             if el:
-                value = el.get("content") or el.get_text(" ", strip=True)
+                value = node_attr(el, "content") or node_text(el)
                 if value and len(value) < 80:
                     return value
         return None
 
-    def _price_from_page(self, soup: BeautifulSoup, title: str | None) -> float | None:
+    def _price_from_page(self, soup: Selector, title: str | None) -> float | None:
         selectors = self.config.get("selectors", {})
         candidates = []
         for selector in (
@@ -122,11 +126,11 @@ class BaseStoreAdapter:
             if not selector:
                 continue
             try:
-                elements = soup.select(selector)
+                elements = soup.css(selector)
             except Exception:
                 continue
-            for el in elements[:8]:
-                value = el.get("content") or el.get("data-price") or el.get_text(" ", strip=True)
+            for el in list(elements)[:8]:
+                value = node_attr(el, "content") or node_attr(el, "data-price") or node_text(el)
                 parsed = clean_price(value)
                 if parsed and parsed > 0:
                     candidates.append(parsed)
@@ -135,7 +139,7 @@ class BaseStoreAdapter:
         # Store pages often render the current price as plain text without
         # semantic markup. Restrict fallback to the first portion of the page,
         # where the primary product price is displayed, not recommendations.
-        text = soup.get_text(" ", strip=True)
+        text = node_text(soup)
         if title and title in text:
             text = text[max(0, text.find(title) - 500): text.find(title) + 1200]
         else:
@@ -147,19 +151,19 @@ class BaseStoreAdapter:
                 return parsed
         return None
 
-    def _currency_from_page(self, soup: BeautifulSoup) -> str:
-        meta = soup.select_one("meta[property='product:price:currency'], meta[itemprop='priceCurrency']")
-        if meta and meta.get("content"):
-            return meta["content"].upper()
+    def _currency_from_page(self, soup: Selector) -> str:
+        meta = soup.css("meta[property='product:price:currency'], meta[itemprop='priceCurrency']").first
+        if meta and node_attr(meta, "content"):
+            return node_attr(meta, "content").upper()
         return self.currency
 
-    def _stock_from_page(self, soup: BeautifulSoup) -> bool:
+    def _stock_from_page(self, soup: Selector) -> bool:
         for selector in ("[itemprop='availability']", ".stock-status", ".availability", "[class*='stock']"):
-            el = soup.select_one(selector)
+            el = soup.css(selector).first
             if el:
-                value = el.get("href") or el.get("content") or el.get_text(" ", strip=True)
+                value = node_attr(el, "href") or node_attr(el, "content") or node_text(el)
                 return parse_availability(value)
-        return parse_availability(soup.get_text(" ", strip=True)[:2500])
+        return parse_availability(node_text(soup)[:2500])
 
 
 class ZoommerAdapter(BaseStoreAdapter):
@@ -170,13 +174,13 @@ class ZoommerAdapter(BaseStoreAdapter):
     def __init__(self, website_name="Zoommer", config=None):
         super().__init__("zoommer.ge", website_name, "https://zoommer.ge/search/{query}", config=config)
 
-    def _price_from_page(self, soup: BeautifulSoup, title: str | None) -> float | None:
+    def _price_from_page(self, soup: Selector, title: str | None) -> float | None:
         # Zoommer product pages show the sale/current price before the crossed-out
         # old price. Prefer semantic selectors, then the first GEL amount near H1.
         price = super()._price_from_page(soup, title)
         if price is not None:
             return price
-        text = soup.get_text(" ", strip=True)
+        text = node_text(soup)
         matches = re.findall(r"(?<!\d)(\d{2,5}(?:[,.]\d{1,2})?)\s*₾", text[:2200])
         return clean_price(matches[0]) if matches else None
 
@@ -194,17 +198,17 @@ class AltaAdapter(BaseStoreAdapter):
     def __init__(self, website_name="Alta", config=None):
         super().__init__("alta.ge", website_name, "https://alta.ge/en/search/{query}", config=config)
 
-    def _price_from_page(self, soup: BeautifulSoup, title: str | None) -> float | None:
+    def _price_from_page(self, soup: Selector, title: str | None) -> float | None:
         # Alta's page shows current price first and previous price second.
         for selector in ("[itemprop='price']", "meta[property='product:price:amount']",
                          ".special-price", ".price-new", ".product-price", ".price"):
-            elements = soup.select(selector)
-            for el in elements[:6]:
-                value = el.get("content") or el.get("data-price") or el.get_text(" ", strip=True)
+            elements = soup.css(selector)
+            for el in list(elements)[:6]:
+                value = node_attr(el, "content") or node_attr(el, "data-price") or node_text(el)
                 parsed = clean_price(value)
                 if parsed and parsed > 0:
                     return parsed
-        text = soup.get_text(" ", strip=True)
+        text = node_text(soup)
         if title and title in text:
             pos = text.find(title)
             text = text[max(0, pos - 300):pos + 900]
@@ -227,15 +231,15 @@ class VeliAdapter(BaseStoreAdapter):
     def __init__(self, website_name="Veli", config=None):
         super().__init__("veli.store", website_name, "https://veli.store/", config=config)
 
-    def _price_from_page(self, soup: BeautifulSoup, title: str | None) -> float | None:
+    def _price_from_page(self, soup: Selector, title: str | None) -> float | None:
         for selector in ("[itemprop='price']", "meta[property='product:price:amount']",
                          "[data-price]", ".product-price", ".price"):
-            for el in soup.select(selector)[:8]:
-                value = el.get("content") or el.get("data-price") or el.get_text(" ", strip=True)
+            for el in list(soup.css(selector))[:8]:
+                value = node_attr(el, "content") or node_attr(el, "data-price") or node_text(el)
                 parsed = clean_price(value)
                 if parsed and parsed > 0:
                     return parsed
-        text = soup.get_text(" ", strip=True)
+        text = node_text(soup)
         if title and title in text:
             pos = text.find(title)
             text = text[max(0, pos - 300):pos + 900]
