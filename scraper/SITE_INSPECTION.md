@@ -27,3 +27,7 @@ This file records observed URL conventions and page content used to implement th
 ## Validation boundary
 
 The original database had five previously scraped product names and an empty search-target table; migration version 3 now seeds those five existing names as initial search targets only when the search-target table is empty. The project has offline parser and database tests. The execution environment used to prepare the ZIP did not have outbound DNS/network access, so a live end-to-end run from Python against the retailers could not be performed. The scraper writes diagnostic HTML into `logs/debug/` when it cannot find product links or parse a product page; those files should be used to tune selectors against the exact response from the user's network.
+
+## Fetching layer
+
+Fetching and parsing now use Scrapling (`AsyncFetcher` for HTTP, `AsyncStealthySession` for browser pages, `Selector` for HTML). Cloudflare solving is intentionally not enabled: challenge and maintenance pages are logged and skipped.

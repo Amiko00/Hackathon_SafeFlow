@@ -7,6 +7,7 @@ const keyAttributes: Record<Product['category'], readonly string[]> = {
   headphones: ['color', 'memory'],
   kitchen: ['color', 'volume'],
   cosmetics: ['color', 'volume'],
+  electronics: ['color', 'memory'],
 };
 
 function variantKey(product: Product): string | null {

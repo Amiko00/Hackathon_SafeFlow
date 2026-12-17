@@ -14,7 +14,7 @@ const catalogItem = z.object({
   }),
 });
 const rankedItem = catalogItem.extend({
-  delivery: deliverySchema, total: moneySchema, preferences: z.array(z.string()),
+  delivery: deliverySchema.nullable(), total: moneySchema.nullable(), preferences: z.array(z.string()),
 });
 
 export const searchProducts = {

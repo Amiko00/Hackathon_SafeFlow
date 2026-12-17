@@ -1,6 +1,6 @@
 import type { Delivery, Offer, Order, Product, PurchaseBlocked, QuotePreview, Requirements } from '@ipove/shared';
 
-export type OfferChoice = { offer: Offer; product: Product; delivery: Delivery; total: number; reason: string };
+export type OfferChoice = { offer: Offer; product: Product; delivery: Delivery | null; total: number | null; reason: string };
 export type ChatReply =
   | { kind: 'question'; message: string }
   | {

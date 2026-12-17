@@ -4,8 +4,8 @@ import { readSyntheticStores } from './adapters.js';
 import type { CatalogEntry } from './adapters.js';
 import { matchProducts } from './matching.js';
 
-export function seedCatalog(db: Database): void {
-  const entries = matchProducts(readSyntheticStores());
+export function seedCatalog(db: Database, extra: readonly CatalogEntry[] = []): void {
+  const entries = matchProducts([...readSyntheticStores(), ...extra]);
   const saveProduct = db.prepare(`
     INSERT INTO products (id, category, brand, model, gtin, attrs)
     VALUES (@id, @category, @brand, @model, @gtin, @attrs)

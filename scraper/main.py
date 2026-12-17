@@ -45,7 +45,8 @@ def matches_search(offer: ProductOffer, query: str) -> bool:
 
 
 async def search_product_online(product: str, url: str | None = None,
-                                db_path: str | None = None, max_results_per_store: int = 5) -> list[dict]:
+                                db_path: str | None = None, max_results_per_store: int = 5,
+                                category: str | None = None) -> list[dict]:
     """Search for the requested product, persist offers, and return DB matches.
 
     `url` may be a configured store's domain or full URL. If omitted, every
@@ -58,7 +59,6 @@ async def search_product_online(product: str, url: str | None = None,
     if max_results_per_store < 1:
         raise ValueError("max_results_per_store must be at least 1")
 
-    from curl_cffi import AsyncSession
     from fetchers import HybridScraper
 
     query = product.strip()
@@ -71,43 +71,40 @@ async def search_product_online(product: str, url: str | None = None,
 
         # This row represents the user's current request; old seeded terms are
         # never iterated automatically.
-        search_product_id = repo.add_search_product(query, query, active=True)
+        search_product_id = repo.add_search_product(query, query, category, active=True)
         adapters = {website.domain: adapter_from_website(website) for website in websites}
         scraper = HybridScraper(adapters, max_concurrency=3)
         stats = Counter()
 
-        async with AsyncSession(impersonate="chrome") as session:
-            for website in websites:
-                adapter = adapters[website.domain]
-                logger.info("Searching %s for user-requested product %r", website.domain, query)
-                try:
-                    urls = await scraper.search_store(
-                        session, website.domain, query, max_results_per_store, adapter
-                    )
-                except Exception:
-                    logger.exception("Search failed for %s / %s", website.domain, query)
-                    stats["search_failures"] += 1
-                    continue
+        for website in websites:
+            adapter = adapters[website.domain]
+            logger.info("Searching %s for user-requested product %r", website.domain, query)
+            try:
+                urls = await scraper.search_store(website.domain, query, max_results_per_store, adapter)
+            except Exception:
+                logger.exception("Search failed for %s / %s", website.domain, query)
+                stats["search_failures"] += 1
+                continue
 
-                stats["urls_found"] += len(urls)
-                for product_url in urls:
-                    try:
-                        offer = await scraper.scrape_url(session, product_url)
-                        if not offer:
-                            stats["extraction_failures"] += 1
-                            continue
-                        if not matches_search(offer, query):
-                            logger.info("Rejected unrelated result %s (title=%r)", product_url,
-                                        offer.raw_title or offer.name)
-                            stats["rejected"] += 1
-                            continue
-                        result = repo.upsert_offer(offer, search_product_id, website.id)
-                        stats[result.action] += 1
-                        logger.info("%s %s | %.2f %s | %s", result.action.upper(), result.name,
-                                    result.price, offer.currency, product_url)
-                    except Exception:
-                        logger.exception("Failed to process product URL %s", product_url)
-                        stats["processing_failures"] += 1
+            stats["urls_found"] += len(urls)
+            for product_url in urls:
+                try:
+                    offer = await scraper.scrape_url(product_url)
+                    if not offer:
+                        stats["extraction_failures"] += 1
+                        continue
+                    if not matches_search(offer, query):
+                        logger.info("Rejected unrelated result %s (title=%r)", product_url,
+                                    offer.raw_title or offer.name)
+                        stats["rejected"] += 1
+                        continue
+                    result = repo.upsert_offer(offer, search_product_id, website.id)
+                    stats[result.action] += 1
+                    logger.info("%s %s | %.2f %s | %s", result.action.upper(), result.name,
+                                result.price, offer.currency, product_url)
+                except Exception:
+                    logger.exception("Failed to process product URL %s", product_url)
+                    stats["processing_failures"] += 1
 
         logger.info("Search completed for %r: %s", query, dict(stats))
         return repo.get_products_for_search(search_product_id)
@@ -118,12 +115,12 @@ async def search_product_online(product: str, url: str | None = None,
 
 
 def search_product(product: str, url: str | None = None, db_path: str | None = None,
-                   max_results_per_store: int = 5) -> list[dict]:
+                   max_results_per_store: int = 5, category: str | None = None) -> list[dict]:
     """Synchronous entry point for application code; see async variant for async apps."""
     try:
         asyncio.get_running_loop()
     except RuntimeError:
-        return asyncio.run(search_product_online(product, url, db_path, max_results_per_store))
+        return asyncio.run(search_product_online(product, url, db_path, max_results_per_store, category))
     raise RuntimeError("search_product() cannot run inside an active event loop; await search_product_online() instead")
 
 
@@ -133,8 +130,10 @@ if __name__ == "__main__":
     parser.add_argument("--url", help="Optional configured store URL/domain; default: all active database stores")
     parser.add_argument("--db", default=None, help="SQLite database path (default: project scraper.db)")
     parser.add_argument("--max-results", type=int, default=5, help="Maximum product URLs per store")
+    parser.add_argument("--category", choices=["headphones", "kitchen", "cosmetics", "electronics"], default=None,
+                        help="App category for the results (default: electronics when importing into the app)")
     args = parser.parse_args()
-    found = search_product(args.product, args.url, args.db, args.max_results)
+    found = search_product(args.product, args.url, args.db, args.max_results, args.category)
     print(f"\nFound {len(found)} matching product record(s):")
     for item in found:
         print(f"- [{item['website_name']}] {item['name']} | {item['latest_price']} {item['latest_currency']} | {item['product_url']}")

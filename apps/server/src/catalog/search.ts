@@ -5,13 +5,23 @@ import { cityKey, eta, meetsDeadline } from './delivery.js';
 import { normalize } from './matching.js';
 import { readCatalog } from './repository.js';
 
-export type RankedOffer = CatalogEntry & { delivery: Delivery; total: number; preferences: string[] };
+export type RankedOffer = CatalogEntry & { delivery: Delivery | null; total: number | null; preferences: string[] };
 
 const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
-const compareEta = (a: Delivery, b: Delivery) => eta(a) === eta(b) ? 0 : eta(a) < eta(b) ? -1 : 1;
+const compareEta = (a: Delivery | null, b: Delivery | null) => {
+  const left = a ? eta(a) : Infinity;
+  const right = b ? eta(b) : Infinity;
+  return left === right ? 0 : left < right ? -1 : 1;
+};
+
+// A product price alone cannot undercut a confirmed total.
+function comparePrice(a: RankedOffer, b: RankedOffer) {
+  if (a.total === null) return b.total === null ? a.offer.price - b.offer.price : 1;
+  return b.total === null ? -1 : a.total - b.total;
+}
 
 function compareRank(a: RankedOffer, b: RankedOffer): number {
-  return b.preferences.length - a.preferences.length || a.total - b.total
+  return b.preferences.length - a.preferences.length || comparePrice(a, b)
     || compareEta(a.delivery, b.delivery);
 }
 
@@ -35,15 +45,18 @@ export function rankOfferCandidates(entries: readonly CatalogEntry[], requiremen
 
     const destinations = offer.deliveries.filter(delivery => city === null || cityKey(delivery.city) === cityKey(city));
     const timely = deadline === null ? destinations : destinations.filter(delivery => meetsDeadline(delivery, deadline, now));
-    if (!destinations.length) reasons.push('DELIVERY_UNAVAILABLE');
-    else if (!timely.length) reasons.push('DEADLINE_UNMET');
+    // A price-only listing cannot satisfy a city, deadline or delivered budget.
+    const priceOnly = !offer.canCheckout && offer.source.startsWith('scraped: ') && !offer.deliveries.length
+      && city === null && deadline === null && maxTotal === null;
+    if (!destinations.length && !priceOnly) reasons.push('DELIVERY_UNAVAILABLE');
+    else if (destinations.length && !timely.length) reasons.push('DEADLINE_UNMET');
     // With no requested city, keep the selected published destination on the result.
-    const delivery = timely.sort((a, b) => a.fee - b.fee || compareEta(a, b) || compareText(a.city, b.city))[0];
+    const delivery = timely.sort((a, b) => a.fee - b.fee || compareEta(a, b) || compareText(a.city, b.city))[0] ?? null;
     const total = delivery ? offer.price * qty + delivery.fee : null;
     if (total !== null && maxTotal !== null && total > maxTotal) reasons.push('OVER_BUDGET');
 
     if (reasons.length) rejected.push({ offerId: offer.id, reasons });
-    if (!reasons.length && delivery && total !== null) {
+    if (!reasons.length) {
       ranked.push({
         ...entry, delivery, total,
         preferences: Object.entries(requirements.prefer).filter(satisfies).map(([key]) => key),
@@ -64,7 +77,7 @@ export function rankCatalog(entries: readonly CatalogEntry[], requirements: Requ
   const bestNonCheckout = checkout.length && otherStoreBest && compareRank(otherStoreBest, checkout[0]) < 0
     ? otherStoreBest : null;
   const alternative = best && (checkout.length ? checkout : ranked).find(item => item !== best && (
-    item.total < best.total || compareEta(item.delivery, best.delivery) < 0
+    comparePrice(item, best) < 0 || compareEta(item.delivery, best.delivery) < 0
     || item.preferences.some(key => !best.preferences.includes(key))
   )) || null;
   return { best, alternative, rejected, bestNonCheckout };

@@ -24,7 +24,7 @@ const weekdays = weekday.options;
 
 const instructions = `Extract changes to shopping requirements from the user's Georgian message, which may include English product names.
 Return one JSON object. Allowed optional keys:
-category: "headphones", "kitchen", "cosmetics", or null.
+category: "headphones", "kitchen", "cosmetics", "electronics" (phones, tablets, laptops, consoles), or null.
 query: catalog brand/model or other specific search terms. Use an empty string if the user specified only a category.
 qty: positive integer. Omit if unspecified.
 maxTotal: the total budget including delivery, in integer Georgian tetri (150 GEL = 15000), or null.

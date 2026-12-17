@@ -7,6 +7,7 @@ const categoryTerms: Record<Product['category'], RegExp> = {
   headphones: /ყურსასმენ|headphone|aurex/i,
   kitchen: /ბლენდ|სამზარეულ|blender|lumo/i,
   cosmetics: /კრემ|კოსმეტიკ|cream|kvira/i,
+  electronics: /ტელეფონ|ლეპტოპ|ელექტრონიკ|phone|laptop|iphone/i,
 };
 const destinations = ['თბილისი', 'ბათუმი', 'ქუთაისი'] as const;
 const cityTerms: Record<typeof destinations[number], RegExp> = {
@@ -108,7 +109,7 @@ export function createMockApi(): ShoppingApi {
         clarification = message;
         return { kind: 'question', message: 'რომელ ქალაქში გჭირდება მიწოდება?' };
       }
-      const offers: OfferChoice[] = [];
+      const offers: (OfferChoice & { total: number })[] = [];
       for (const offer of state.offers) {
         const product = sampleProducts.find(item => item.id === offer.productId);
         const delivery = findDelivery(offer, requirements.city);

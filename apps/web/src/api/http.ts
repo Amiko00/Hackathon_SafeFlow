@@ -21,8 +21,8 @@ const mode = z.enum(['sim', 'tbc']);
 const catalogOffer = z.object({
   product: productSchema.pick({ id: true, category: true, gtin: true }),
   offer: offerSchema.omit({ title: true, description: true }),
-  delivery: deliverySchema,
-  total: moneySchema,
+  delivery: deliverySchema.nullable(),
+  total: moneySchema.nullable(),
   untrustedText: z.object({
     title: z.string(), description: z.string(), brand: z.string(), model: z.string(),
     attrs: z.record(z.string(), z.string()),
@@ -106,7 +106,8 @@ export function createHttpApi(): ShoppingApi {
         requirements: reply.requirements, offers, purchaseRequested: reply.purchaseRequested, revision: reply.revision,
       };
     },
-    prepareQuote(choice, results) {
+    async prepareQuote(choice, results) {
+      if (!choice.delivery) throw new Error('მიწოდების პირობები დაუდასტურებელია.');
       return call('/quotes', quotePreviewSchema, { body: {
         sessionId: chatSession(), revision: results.revision, offerId: choice.offer.id, qty: results.requirements.qty,
         city: choice.delivery.city,

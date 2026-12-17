@@ -48,7 +48,7 @@ export function OfferCard({ choice, featured, busy, onSelect }: {
   choice: OfferChoice; featured: boolean; busy: boolean; onSelect: () => void;
 }) {
   const { offer, product, delivery, total, reason } = choice;
-  const eta = delivery.verified && delivery.etaDays !== null ? `${delivery.etaDays} დღეში` : 'დაუდასტურებელი';
+  const eta = delivery?.verified && delivery.etaDays !== null ? `${delivery.etaDays} დღეში` : 'დაუდასტურებელი';
   return (
     <article className={`offer-card ${featured ? 'featured' : ''}`}>
       {featured && product.category === 'headphones' && (
@@ -57,10 +57,10 @@ export function OfferCard({ choice, featured, busy, onSelect }: {
       <div className="offer-copy">
         <div className="offer-top">
           <span className="store-label">{storeName(offer.storeId)}</span>
-          <strong className="price">{money(total)}</strong>
+          <strong className="price">{money(total ?? offer.price)}</strong>
         </div>
         <h3>{offer.title}</h3>
-        <span className="muted small">ჯამი მიწოდების ჩათვლით</span>
+        <span className="muted small">{total === null ? 'პროდუქტის ფასი მიწოდების გარეშე' : 'ჯამი მიწოდების ჩათვლით'}</span>
         <dl className="offer-facts">
           <div><dt>მიწოდება</dt><dd>{eta}</dd></div>
           <div><dt>გარანტია</dt><dd>{offer.warrantyMonths === null ? 'დაუდასტურებელი' : `${offer.warrantyMonths} თვე`}</dd></div>
